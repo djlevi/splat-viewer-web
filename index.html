@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splat Viewer</title>
+<meta name="theme-color" content="#111317">
+<meta name="description" content="Gaussian Splat viewer (PLY, SPZ, SPLAT, KSPLAT, SOG) and 4D frame sequences in the browser.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+
+<style>
+  :root { --bg:#111317; --panel:#1b1e24; --text:#e6e8ec; --muted:#9aa1ad; --accent:#5b9dff; --border:#2c313a; --hover:#242833; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font:13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns:290px 1fr; grid-template-rows:auto 1fr auto; height:100%; }
+  #side { grid-row:1 / 4; background:var(--panel); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; }
+  #side h2 { font-size:13px; margin:0; padding:10px 12px; border-bottom:1px solid var(--border); }
+  #crumbs { padding:8px 12px; color:var(--muted); word-break:break-all; border-bottom:1px solid var(--border); }
+  #crumbs a { color:var(--accent); cursor:pointer; }
+  #list { overflow:auto; flex:1; padding:4px 0; }
+  .item { display:flex; gap:8px; align-items:center; padding:6px 12px; cursor:pointer; }
+  .item:hover { background:var(--hover); }
+  .item .n { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .item .m { color:var(--muted); font-size:11px; white-space:nowrap; }
+  .item.sel { background:#22304a; }
+  #sideactions { padding:10px 12px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px; }
+  #top { grid-column:2; display:flex; gap:8px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--border); flex-wrap:wrap; }
+  #view { grid-column:2; position:relative; min-height:0; }
+  #view canvas { display:block; width:100%; height:100%; }
+  #bar { grid-column:2; padding:10px 12px; display:flex; gap:10px; align-items:center; background:var(--panel); border-top:1px solid var(--border); flex-wrap:wrap; }
+  button, select, label.btn { background:#262a32; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 10px; font:inherit; cursor:pointer; }
+  button:hover, label.btn:hover { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#0b1020; font-weight:600; min-width:80px; }
+  input[type=range] { accent-color:var(--accent); }
+  #scrub { flex:1 1 240px; }
+  .muted { color:var(--muted); }
+  #frameinfo { font-variant-numeric:tabular-nums; min-width:170px; }
+  #msg { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; }
+  #msg div { max-width:440px; text-align:center; padding:20px; border:1px dashed var(--border); border-radius:12px; background:rgba(27,30,36,.85); }
+  #help { position:absolute; right:12px; top:12px; padding:10px 12px; background:rgba(27,30,36,.95); border:1px solid var(--border); border-radius:8px; display:none; max-width:320px; }
+  input[type=file] { display:none; }
+  .rot { display:inline-flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .rot input[type=range] { width:90px; vertical-align:middle; }
+  .rot input[type=number] { width:52px; background:#262a32; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:3px 4px; font:inherit; }
+  @media (max-width:760px) { #app { grid-template-columns:1fr; } #side { grid-row:auto; max-height:35vh; } #top,#view,#bar { grid-column:1; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h2>Carpetas</h2>
+    <div id="crumbs"></div>
+    <div id="list"></div>
+    <div id="sideactions">
+      <label class="muted">Cargar 1 de cada <select id="every"><option selected>1</option><option>2</option><option>4</option><option>8</option></select> fotogramas</label>
+      <label class="muted">Máximo <select id="maxframes"><option>32</option><option>64</option><option selected>130</option><option>260</option><option value="100000">todos</option></select> fotogramas en memoria</label>
+      <button id="loaddir" class="primary" disabled>Cargar carpeta como secuencia</button>
+      <button id="pickdir" style="display:none">Abrir carpeta…</button>
+      <label class="btn" style="text-align:center">Abrir archivos…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog" multiple></label>
+    </div>
+  </aside>
+
+  <div id="top">
+    <span id="progress" class="muted"></span>
+    <span style="flex:1"></span>
+    <label class="muted">Arriba <select id="up">
+      <option value="auto">auto</option><option value="+y">+Y</option><option value="-y">−Y</option>
+      <option value="+z">+Z</option><option value="-z">−Z</option><option value="+x">+X</option><option value="-x">−X</option>
+    </select></label>
+    <span class="rot" title="Rotación libre (grados). Doble clic en un control lo pone a 0.">
+      <label class="muted">X <input id="rx" type="range" min="-180" max="180" step="1" value="0"><input id="rxn" type="number" min="-180" max="180" step="1" value="0"></label>
+      <label class="muted">Y <input id="ry" type="range" min="-180" max="180" step="1" value="0"><input id="ryn" type="number" min="-180" max="180" step="1" value="0"></label>
+      <label class="muted">Z <input id="rz" type="range" min="-180" max="180" step="1" value="0"><input id="rzn" type="number" min="-180" max="180" step="1" value="0"></label>
+    </span>
+    <button id="rot0" title="Quitar la rotación libre">Rot. 0</button>
+    <button id="center" title="Orbitar alrededor del centro (C)">Centro</button>
+    <button id="reset" title="Encuadrar (F)">Encuadrar</button>
+    <button id="helpbtn">?</button>
+  </div>
+
+  <div id="view">
+    <div id="msg"><div><b>Visor de Gaussian Splats</b><br><span class="muted">Navega a la izquierda.
+      Clic en un .ply para verlo; en una carpeta con fotogramas pulsa «Cargar carpeta como secuencia».</span></div></div>
+    <div id="help">
+      <b>Ratón / trackpad</b><br>Izq.: orbitar · Dcha.: mirar alrededor · Medio, Mayús+izq. o 2 dedos: desplazar · Rueda/pellizco: zoom hacia el cursor · Doble clic: orbitar ese punto<br><br>
+      <b>Moverse (tipo videojuego)</b><br>W A S D o flechas: avanzar / lateral hacia donde miras · Q / E: bajar / subir · Mayús: rápido<br><br>
+      <b>Teclado</b><br>C: orbitar el centro de la escena · F: encuadrar · Espacio: play/pausa · , y .: fotograma (Mayús: ±10) · Inicio/Fin · L: bucle
+    </div>
+  </div>
+
+  <div id="bar">
+    <button id="first" title="Primero">⏮</button>
+    <button id="prev" title="Anterior (,)">◀︎</button>
+    <button id="play" class="primary" title="Play/Pausa (Espacio)">▶︎ Play</button>
+    <button id="next" title="Siguiente (.)">▶︎|</button>
+    <button id="last" title="Último">⏭</button>
+    <input id="scrub" type="range" min="0" max="0" value="0">
+    <span id="frameinfo" class="muted">— / —</span>
+    <label class="muted">FPS <select id="fps"><option>6</option><option selected>12</option><option>25</option><option>30</option></select></label>
+    <label class="muted"><input id="loop" type="checkbox" checked> Bucle</label>
+    <label class="muted"><input id="pingpong" type="checkbox"> Ida y vuelta</label>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+  "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+
+const $ = id => document.getElementById(id);
+const SERVER = location.protocol.startsWith('http');
+
+// ---------- three + spark ----------
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111317);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
+const spark = new SparkRenderer({ renderer }); scene.add(spark);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.screenSpacePanning = true;
+const world = new THREE.Group(); scene.add(world);       // orientación (eje arriba) + giro
+const holder = new THREE.Group(); world.add(holder);       // recentrado
+function resize() { const r = view.getBoundingClientRect(); renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(view); resize();
+
+// ---------- análisis de la escena: centro robusto y eje arriba ----------
+function readXYZO(buf) {
+  const b = new Uint8Array(buf); const he = (() => { const s = new TextDecoder().decode(b.subarray(0, Math.min(b.length, 65536)));
+    const i = s.indexOf('end_header'); if (i < 0) return -1; let j = i + 10; if (s[j] === '\r') j++; return j + 1; })();
+  if (he < 0) return null;
+  const lines = new TextDecoder().decode(b.subarray(0, he)).split(/\r?\n/);
+  if (!lines.some(l => l.startsWith('format binary_little_endian'))) return null;
+  let n = 0, props = [], inV = false;
+  for (const l of lines) { const t = l.trim().split(/\s+/);
+    if (t[0] === 'element') { inV = t[1] === 'vertex'; if (inV) n = +t[2]; }
+    else if (t[0] === 'property' && inV) props.push([t[2], t[1]]); }
+  if (!props.every(p => p[1] === 'float' || p[1] === 'float32')) return null;
+  const k = props.length, f = new Float32Array(buf.slice(he, he + n * k * 4));
+  const I = nm => props.findIndex(p => p[0] === nm);
+  const ix = I('x'), io = I('opacity'), step = Math.max(1, Math.floor(n / 60000)), pts = [];
+  for (let i = 0; i < n; i += step) {
+    if (io >= 0 && 1 / (1 + Math.exp(-f[i * k + io])) < 0.35) continue;
+    pts.push([f[i * k + ix], f[i * k + ix + 1], f[i * k + ix + 2]]); }
+  return pts;
+}
+const pct = (arr, p) => { const a = Float64Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(p * (a.length - 1)))]; };
+function analyse(pts) {
+  const c = [0, 1, 2].map(d => pct(pts.map(p => p[d]), 0.5));
+  const dist = pts.map(p => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]));
+  const r90 = pct(dist, 0.9);
+  const core = pts.filter((p, i) => dist[i] <= r90);
+  // PCA del núcleo
+  const m = [0, 1, 2].map(d => core.reduce((s, p) => s + p[d], 0) / core.length);
+  const C = [[0,0,0],[0,0,0],[0,0,0]];
+  for (const p of core) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] += (p[a] - m[a]) * (p[b] - m[b]);
+  const ev = jacobi(C); // [{val, vec}] asc
+  // escena alargada (p. ej. persona de pie): arriba = eje más largo; si no, normal del plano dominante (suelo/mesa)
+  const elongated = ev[2].val > 2.5 * ev[1].val;
+  let up = new THREE.Vector3(...(elongated ? ev[2].vec : ev[0].vec));
+  const proj = core.map(p => (p[0] - m[0]) * up.x + (p[1] - m[1]) * up.y + (p[2] - m[2]) * up.z);
+  const mu = proj.reduce((s, v) => s + v, 0) / proj.length;
+  const sd = Math.sqrt(proj.reduce((s, v) => s + (v - mu) ** 2, 0) / proj.length) || 1;
+  const skew = proj.reduce((s, v) => s + ((v - mu) / sd) ** 3, 0) / proj.length;
+  // signo: plano -> la masa densa (suelo) abajo; alargada -> la masa (torso/cabeza) arriba y las piernas, más finas, abajo
+  if (elongated ? skew > 0 : skew < 0) up.negate();
+  // asimetría débil en una escena plana: si el eje es ~Y, usar la convención habitual de 3DGS/COLMAP (Y hacia abajo => arriba = -Y)
+  if (!elongated && Math.abs(skew) < 0.5 && Math.abs(up.y) > 0.9) up.set(0, -1, 0);
+  return { center: new THREE.Vector3(...c), radius: r90 || 1, upAuto: up };
+}
+function jacobi(A) { // autovalores/vectores de matriz simétrica 3x3
+  const a = A.map(r => r.slice()), v = [[1,0,0],[0,1,0],[0,0,1]];
+  for (let it = 0; it < 50; it++) {
+    let p = 0, q = 1; for (const [i, j] of [[0,1],[0,2],[1,2]]) if (Math.abs(a[i][j]) > Math.abs(a[p][q])) { p = i; q = j; }
+    if (Math.abs(a[p][q]) < 1e-12) break;
+    const th = 0.5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]), c = Math.cos(th), s = Math.sin(th);
+    for (let k = 0; k < 3; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq; }
+    for (let k = 0; k < 3; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk; }
+    for (let k = 0; k < 3; k++) { const vkp = v[k][p], vkq = v[k][q]; v[k][p] = c * vkp - s * vkq; v[k][q] = s * vkp + c * vkq; }
+  }
+  return [0, 1, 2].map(i => ({ val: a[i][i], vec: [v[0][i], v[1][i], v[2][i]] })).sort((x, y) => x.val - y.val);
+}
+
+let sceneInfo = null;
+function upVector() {
+  const v = $('up').value;
+  if (v === 'auto') return sceneInfo ? sceneInfo.upAuto.clone() : new THREE.Vector3(0, 1, 0);
+  const s = v[0] === '-' ? -1 : 1, ax = v[1];
+  return new THREE.Vector3(ax === 'x' ? s : 0, ax === 'y' ? s : 0, ax === 'z' ? s : 0);
+}
+function applyOrientation() {
+  if (!sceneInfo) return;
+  holder.position.copy(sceneInfo.center).negate();
+  applyRotation();
+  frameCamera();
+}
+// rotación libre en grados (ejes del mundo, aplicada tras alinear el eje "arriba"); no reencuadra
+function applyRotation() {
+  const q = new THREE.Quaternion().setFromUnitVectors(upVector().normalize(), new THREE.Vector3(0, 1, 0));
+  const d = THREE.MathUtils.degToRad;
+  const free = new THREE.Quaternion().setFromEuler(new THREE.Euler(d(+$('rx').value), d(+$('ry').value), d(+$('rz').value), 'YXZ'));
+  world.quaternion.copy(free.multiply(q));
+}
+function frameCamera() {
+  const r = sceneInfo ? sceneInfo.radius : 1;
+  controls.target.set(0, 0, 0);
+  const d = r / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.9;
+  camera.position.set(0, d * 0.45, d);
+  camera.near = r / 500; camera.far = r * 200; camera.updateProjectionMatrix();
+  controls.update();
+}
+
+// ---------- fotogramas ----------
+let meshes = [], names = [], cur = 0, playing = false, dir = 1, acc = 0, lastT = 0, loadToken = 0;
+function clearAll() { for (const m of meshes) { holder.remove(m); m.dispose?.(); } meshes = []; names = []; }
+function show(i) {
+  if (!meshes.length) return;
+  i = Math.max(0, Math.min(meshes.length - 1, i));
+  if (meshes[cur]) meshes[cur].visible = false;
+  cur = i; meshes[cur].visible = true;
+  $('scrub').value = cur;
+  $('frameinfo').textContent = `${cur + 1} / ${meshes.length} · ${names[cur]}`;
+}
+async function loadSources(srcs) { // [{name, get:()=>Promise<ArrayBuffer>}]
+  const token = ++loadToken; stop(); clearAll(); sceneInfo = null; $('msg').style.display = 'none';
+  const max = +$('maxframes').value;
+  if (srcs.length > max) srcs = srcs.slice(0, max);
+  for (let i = 0; i < srcs.length; i++) {
+    if (token !== loadToken) return;
+    $('progress').textContent = `Cargando ${i + 1}/${srcs.length}…`;
+    try {
+      const buf = await srcs[i].get();
+      if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
+      const mesh = new SplatMesh({ fileBytes: buf, fileName: srcs[i].name });
+      await mesh.initialized;
+      if (token !== loadToken) { mesh.dispose?.(); return; }
+      mesh.visible = false; holder.add(mesh); meshes.push(mesh); names.push(srcs[i].name);
+      if (i === 0) { if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+        applyOrientation(); show(0); }
+      $('scrub').max = meshes.length - 1;
+    } catch (e) { console.error(srcs[i].name, e); $('progress').textContent = `Error en ${srcs[i].name}: ${e.message}`; }
+  }
+  if (token === loadToken) $('progress').textContent = `${meshes.length} fotograma(s)` + (srcs.length >= max ? ` (límite ${max})` : '');
+}
+
+// ---------- navegador de carpetas ----------
+// Dos orígenes: servidor local (servidor_visor.py) o carpeta elegida en el navegador (File System Access, Chrome/Edge).
+const EXT = /\.(ply|spz|splat|ksplat|sog)$/i;
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+const serverBackend = {
+  rootName: 'servidor',
+  async list(parts) {
+    const r = await fetch('/api/ls?path=' + encodeURIComponent(parts.join('/'))); if (!r.ok) throw new Error(r.status);
+    const j = await r.json(); this.rootName = j.root.split('/').pop() || '/';
+    return { dirs: j.dirs.map(d => ({ name: d.name, count: d.plys })), files: j.plys };
+  },
+  getter(parts, name) { const url = '/files/' + [...parts, name].map(encodeURIComponent).join('/'); return () => fetch(url).then(r => r.arrayBuffer()); },
+};
+function fsBackend(rootHandle) {
+  const resolve = async parts => { let h = rootHandle; for (const p of parts) h = await h.getDirectoryHandle(p); return h; };
+  return {
+    rootName: rootHandle.name,
+    async list(parts) {
+      const dir = await resolve(parts), dirs = [], files = [];
+      for await (const [name, h] of dir.entries()) {
+        if (name.startsWith('.')) continue;
+        if (h.kind === 'directory') { let c = 0; try { for await (const [n] of h.entries()) if (EXT.test(n)) c++; } catch {} dirs.push({ name, count: c }); }
+        else if (EXT.test(name)) { const f = await h.getFile(); files.push({ name, size: f.size }); }
+      }
+      dirs.sort((a, b) => byName(a.name, b.name)); files.sort((a, b) => byName(a.name, b.name));
+      return { dirs, files };
+    },
+    getter(parts, name) { return async () => (await (await (await resolve(parts)).getFileHandle(name)).getFile()).arrayBuffer(); },
+  };
+}
+let backend = null, curParts = [], curListing = null;
+function item(icon, name, meta) { const d = document.createElement('div'); d.className = 'item';
+  d.innerHTML = '<span></span><span class="n"></span><span class="m"></span>';
+  d.children[0].textContent = icon; d.children[1].textContent = name; d.children[2].textContent = meta; return d; }
+async function navigate(parts) {
+  try { curListing = await backend.list(parts); } catch (e) { $('list').textContent = 'No se pudo listar: ' + e.message; return; }
+  curParts = parts;
+  const cr = $('crumbs'); cr.innerHTML = '';
+  const mk = (t, p) => { const a = document.createElement('a'); a.textContent = t; a.onclick = () => navigate(p); return a; };
+  cr.append(mk(backend.rootName, [])); parts.forEach((p, i) => { cr.append(' / '); cr.append(mk(p, parts.slice(0, i + 1))); });
+  const L = $('list'); L.innerHTML = '';
+  if (parts.length) { const up = item('⬆︎', '..', ''); up.onclick = () => navigate(parts.slice(0, -1)); L.append(up); }
+  for (const d of curListing.dirs) { const it = item('📁', d.name, d.count ? `${d.count} arch.` : ''); it.onclick = () => navigate([...parts, d.name]); L.append(it); }
+  for (const f of curListing.files) { const it = item('🔹', f.name, (f.size / 1048576).toFixed(1) + ' MB');
+    it.onclick = () => { [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
+      loadSources([{ name: f.name, get: backend.getter(parts, f.name) }]); };
+    L.append(it); }
+  $('loaddir').disabled = curListing.files.length < 1;
+  $('loaddir').textContent = curListing.files.length > 1 ? `Cargar carpeta como secuencia (${curListing.files.length})` : 'Cargar carpeta como secuencia';
+}
+$('loaddir').onclick = () => { if (!curListing) return; const every = +$('every').value, parts = curParts;
+  const fs = curListing.files.map(f => f.name).sort(byName).filter((_, i) => i % every === 0);
+  loadSources(fs.map(n => ({ name: n, get: backend.getter(parts, n) }))); };
+const fromFiles = list => { const every = +$('every').value;
+  const fs = [...list].filter(f => EXT.test(f.name)).sort((a, b) => byName(a.name, b.name)).filter((_, i, arr) => arr.length === 1 || i % every === 0);
+  loadSources(fs.map(f => ({ name: f.name, get: () => f.arrayBuffer() }))); };
+$('files').onchange = e => fromFiles(e.target.files);
+view.addEventListener('dragover', e => e.preventDefault());
+view.addEventListener('drop', e => { e.preventDefault(); fromFiles(e.dataTransfer.files); });
+if ('showDirectoryPicker' in window) {
+  $('pickdir').style.display = '';
+  $('pickdir').onclick = async () => {
+    try { const h = await window.showDirectoryPicker({ id: 'splats', mode: 'read' }); backend = fsBackend(h); navigate([]); }
+    catch (e) { if (e.name !== 'AbortError') $('progress').textContent = 'No se pudo abrir la carpeta: ' + e.message; }
+  };
+}
+if (SERVER && location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
+  backend = serverBackend;
+  // ?src=ruta/relativa.ply carga un archivo directamente (útil para enlaces y pruebas)
+  const src = new URLSearchParams(location.search).get('src');
+  if (src) { const parts = src.split('/').filter(Boolean), name = parts.pop(); navigate(parts);
+    loadSources([{ name, get: backend.getter(parts, name) }]); }
+  else navigate([]);
+}
+else $('list').innerHTML = '<div class="item muted" style="cursor:default;white-space:normal">' +
+  ('showDirectoryPicker' in window ? 'Pulsa «Abrir carpeta…» para navegar por una carpeta de tu disco.<br><br>' : 'Este navegador no permite elegir carpetas: usa «Abrir archivos…» (⌘A para todos) o arrastra los archivos aquí.<br><br>') +
+  'Los archivos se leen en tu navegador; no se suben a ningún sitio.</div>';
+
+// ---------- controles ----------
+function play() { if (meshes.length < 2) return; playing = true; $('play').textContent = '❚❚ Pausa'; acc = 0; lastT = performance.now(); }
+function stop() { playing = false; $('play').textContent = '▶︎ Play'; }
+$('play').onclick = () => playing ? stop() : play();
+$('prev').onclick = () => { stop(); show(cur - 1); };
+$('next').onclick = () => { stop(); show(cur + 1); };
+$('first').onclick = () => { stop(); show(0); };
+$('last').onclick = () => { stop(); show(meshes.length - 1); };
+$('scrub').oninput = e => { stop(); show(+e.target.value); };
+$('up').onchange = applyOrientation;
+for (const a of ['x', 'y', 'z']) {
+  const s = $('r' + a), n = $('r' + a + 'n');
+  s.oninput = () => { n.value = s.value; applyRotation(); };
+  n.oninput = () => { const v = Math.max(-180, Math.min(180, +n.value || 0)); s.value = v; applyRotation(); };
+  s.ondblclick = n.ondblclick = () => { s.value = n.value = 0; applyRotation(); };
+}
+$('rot0').onclick = () => { for (const a of ['x', 'y', 'z']) $('r' + a).value = $('r' + a + 'n').value = 0; applyRotation(); };
+$('reset').onclick = frameCamera;
+$('center').onclick = orbitCenter;
+$('helpbtn').onclick = () => $('help').style.display = $('help').style.display === 'block' ? 'none' : 'block';
+
+// doble clic: centrar la órbita en el punto bajo el cursor (por profundidad aproximada de la escena)
+renderer.domElement.addEventListener('dblclick', e => {
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, camera);
+  const dist = camera.position.distanceTo(controls.target);
+  const p = ray.ray.at(dist, new THREE.Vector3());
+  const delta = p.clone().sub(controls.target); controls.target.add(delta); camera.position.add(delta);
+});
+
+// ---------- navegación tipo videojuego ----------
+// Izq.: orbitar alrededor del objetivo · Dcha.: mirar (girar la cámara en su sitio) · Medio / Mayús+izq. / 2 dedos: desplazar
+// W/S o ↑/↓: avanzar/retroceder hacia donde miras · A/D o ←/→: lateral · Q/E: bajar/subir · Mayús: rápido · C: orbitar el centro
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: null };
+controls.zoomToCursor = true;
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+let looking = false, lastX = 0, lastY = 0;
+renderer.domElement.addEventListener('pointerdown', e => { if (e.button === 2) { looking = true; lastX = e.clientX; lastY = e.clientY; renderer.domElement.setPointerCapture(e.pointerId); } });
+renderer.domElement.addEventListener('pointerup', e => { if (e.button === 2) looking = false; });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!looking) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
+  const dist = camera.position.distanceTo(controls.target) || 1;
+  const eu = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+  eu.y -= dx * 0.004; eu.x = Math.max(-1.55, Math.min(1.55, eu.x - dy * 0.004));
+  camera.quaternion.setFromEuler(eu);
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  controls.target.copy(camera.position).addScaledVector(fwd, dist);
+});
+function orbitCenter() {  // vuelve a orbitar alrededor del centro de la escena sin mover la cámara
+  controls.target.set(0, 0, 0); controls.update();
+}
+
+const keys = new Set();
+const MOVE = { w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'l', arrowleft: 'l', d: 'r', arrowright: 'r', e: 'u', q: 'd' };
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type === 'number')) return;
+  const k = e.key.toLowerCase(), big = e.shiftKey ? 10 : 1;
+  if (MOVE[k]) { e.preventDefault(); keys.add(MOVE[k]); return; }
+  switch (k) {
+    case ' ': e.preventDefault(); playing ? stop() : play(); break;
+    case ',': stop(); show(cur - big); break;
+    case '.': stop(); show(cur + big); break;
+    case 'home': stop(); show(0); break;
+    case 'end': stop(); show(meshes.length - 1); break;
+    case 'l': $('loop').checked = !$('loop').checked; break;
+    case 'f': frameCamera(); break;
+    case 'c': orbitCenter(); break;
+  }
+});
+addEventListener('keyup', e => { const m = MOVE[e.key.toLowerCase()]; if (m) keys.delete(m); });
+addEventListener('blur', () => keys.clear());
+let fast = false; addEventListener('keydown', e => fast = e.shiftKey); addEventListener('keyup', e => fast = e.shiftKey);
+function fly(dt) {
+  if (!keys.size) return;
+  const r = sceneInfo ? sceneInfo.radius : 1, sp = r * (fast ? 1.6 : 0.5) * dt;
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);           // hacia donde miras (incluye inclinación)
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const mv = new THREE.Vector3();
+  if (keys.has('f')) mv.add(fwd); if (keys.has('b')) mv.sub(fwd);
+  if (keys.has('r')) mv.add(right); if (keys.has('l')) mv.sub(right);
+  if (keys.has('u')) mv.y += 1; if (keys.has('d')) mv.y -= 1;
+  if (mv.lengthSq()) { mv.normalize().multiplyScalar(sp); camera.position.add(mv); controls.target.add(mv); }
+}
+let prevT = performance.now();
+frameCamera();
+renderer.setAnimationLoop(now => {
+  if (playing) { acc += now - lastT; const dt = 1000 / +$('fps').value;
+    while (acc >= dt) { acc -= dt; let n = cur + dir;
+      if (n >= meshes.length || n < 0) {
+        if ($('pingpong').checked) { dir = -dir; n = cur + dir; }
+        else if ($('loop').checked) n = dir > 0 ? 0 : meshes.length - 1;
+        else { stop(); break; } }
+      show(n); } }
+  lastT = now; fly((now - prevT) / 1000); prevT = now;
+  controls.update(); renderer.render(scene, camera);
+});
+</script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
