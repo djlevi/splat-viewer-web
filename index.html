@@ -100,7 +100,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
-    <span id="appver" class="muted" title="App version">v13</span>
+    <span id="appver" class="muted" title="App version">v14</span>
   </div>
 
   <div id="view">
@@ -155,6 +155,7 @@
     <input id="scrub" type="range" min="0" max="0" value="0">
     <span id="frameinfo" class="muted">— / —</span>
     <label class="muted">FPS <select id="fps"><option>6</option><option selected>12</option><option>24</option><option>25</option><option>30</option><option>60</option></select></label>
+    <label class="muted" title="Render resolution. Auto: full (Retina) when paused, 1× while playing — on a Retina screen full resolution can drop sequence playback to a few fps.">Res <select id="res"><option value="auto" selected>auto</option><option value="full">full</option><option value="1">1×</option><option value="0.75">0.75×</option><option value="0.5">0.5×</option></select></label>
     <label class="muted"><input id="loop" type="checkbox" checked> Loop</label>
     <label class="muted"><input id="pingpong" type="checkbox"> Ping-pong</label>
   </div>
@@ -326,7 +327,8 @@ function copyToPlayer(src) {
     a.set(b.subarray(0, n * w)); if (prev > n) a.fill(0, n * w, prev * w);
     const t = ps.extra[k + 'Texture']; if (t?.value) t.value.needsUpdate = true; }
   player.userData.n = n; player.userData.src = src;
-  ps.needsUpdate = true; player.updateVersion?.();
+  // splats distintos en cada fotograma: Spark debe reordenar antes de mostrarlo (si no, la transparencia se mezcla mal y salen borrones)
+  ps.needsUpdate = true; player.updateMappingVersion?.() ?? player.updateVersion?.();
 }
 const displayMesh = () => player || meshes[cur];
 function show(i) {
@@ -695,7 +697,7 @@ async function loadTrigs(src, token, keep) {
       arr.set(full); if (lit) for (let i = 0; i < k; i++) arr[i * 4] = lit[i];
       if (prevN > k) arr.fill(0, k * 4, prevN * 4);
       ps.numSplats = dyn.cap; dyn.n = k;
-      ps.needsUpdate = true; mesh.updateVersion?.();
+      ps.needsUpdate = true; mesh.updateMappingVersion?.() ?? mesh.updateVersion?.();
       baseStore.set(mesh, base); geomStamp.set(mesh, (geomStamp.get(mesh) || 0) + 1); litVer.set(mesh, lit ? ver : -1);
       dyn.busy = false; dyn.shown = frameNo; afterApply(k);
     };
@@ -836,8 +838,15 @@ else $('list').innerHTML = '<div class="item muted" style="cursor:default;white-
   'Files are read in your browser; nothing is uploaded.</div>';
 
 // ---------- controles ----------
-function play() { if (meshes.length < 2) return; playing = true; $('play').textContent = '❚❚ Pause'; acc = 0; lastT = performance.now(); }
-function stop() { playing = false; $('play').textContent = '▶︎ Play'; }
+// resolución: en Retina, dibujar a 2× durante la reproducción hunde la cadencia de la secuencia; "auto" baja a 1× solo al reproducir
+function applyRes() {
+  const full = Math.min(devicePixelRatio, 2), v = $('res').value;
+  const pr = Math.min(full, v === 'auto' ? (playing ? 1 : full) : v === 'full' ? full : +v);
+  if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) { renderer.setPixelRatio(pr); resize(); }
+}
+$('res').onchange = applyRes;
+function play() { if (meshes.length < 2) return; playing = true; $('play').textContent = '❚❚ Pause'; acc = 0; lastT = performance.now(); applyRes(); }
+function stop() { playing = false; $('play').textContent = '▶︎ Play'; applyRes(); }
 $('play').onclick = () => playing ? stop() : play();
 $('prev').onclick = () => { stop(); show(cur - 1); };
 $('next').onclick = () => { stop(); show(cur + 1); };
@@ -1283,7 +1292,7 @@ async function addLayer(src) {
 $('addlayer').onchange = e => { const f = e.target.files?.[0]; if (f) addLayer(srcFromFile(f.name, f.size, async () => f)); e.target.value = ''; };
 renderLayers();
 
-if (new URLSearchParams(location.search).has('debug')) window.__dbg = { spark, tc, loadSources, get player() { return player; }, camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
+if (new URLSearchParams(location.search).has('debug')) window.__dbg = { spark, tc, renderer, loadSources, get player() { return player; }, camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
 let prevT = performance.now();
 frameCamera();
 applyLens();
