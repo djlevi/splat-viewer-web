@@ -20,7 +20,7 @@ Runs entirely in the browser: files are read on the device and never uploaded. R
 
 ## Lens and lighting
 - **Lens / depth of field:** focal length (14–200 mm, full-frame field of view), aperture f/1.2–f/22 and focus distance for real bokeh. Click-to-focus (🎯 or Alt+click), or let focus follow the orbit point. Set the scene scale (metres per unit) for physically plausible blur.
-- **Spotlight:** positionable 3D spot with a gizmo (move the light and its target), intensity, cone angle, soft edge, colour, amount of original (baked) light, and shadows from a light-space shadow map. Splat normals come from each splat's thinnest axis; it is an approximation, since captured colours already contain the original lighting.
+- **Spotlight:** positionable 3D spot with a gizmo (move the light, its target, or both together), intensity, cone angle, soft edge, colour, amount of original (baked) light, and shadows from a light-space shadow map. Splat normals come from each splat's thinnest axis; it is an approximation, since captured colours already contain the original lighting.
 
 ## Install / offline
 Install it as an app from Chrome (install icon in the address bar) or on iPhone/iPad from Safari with Share → Add to Home Screen. After the first load it also works offline.

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -65,83 +65,83 @@
 <body>
 <div id="app">
   <aside id="side">
-    <h2>Carpetas</h2>
+    <h2>Folders</h2>
     <div id="crumbs"></div>
     <div id="list"></div>
     <div id="sideactions">
-      <label class="muted">Cargar 1 de cada <select id="every"><option selected>1</option><option>2</option><option>4</option><option>8</option></select> fotogramas</label>
-      <label class="muted">Máximo <select id="maxframes"><option>32</option><option>64</option><option selected>130</option><option>260</option><option value="100000">todos</option></select> fotogramas en memoria</label>
-      <button id="loaddir" class="primary" disabled>Cargar carpeta como secuencia</button>
-      <button id="pickdir">Abrir carpeta…</button>
+      <label class="muted">Load 1 of every <select id="every"><option selected>1</option><option>2</option><option>4</option><option>8</option></select> frames</label>
+      <label class="muted">Max <select id="maxframes"><option>32</option><option>64</option><option selected>130</option><option>260</option><option value="100000">all</option></select> frames in memory</label>
+      <button id="loaddir" class="primary" disabled>Load folder as sequence</button>
+      <button id="pickdir">Open folder…</button>
       <input id="dirinput" type="file" webkitdirectory multiple>
-      <label class="btn" style="text-align:center">Abrir archivos…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog" multiple></label>
+      <label class="btn" style="text-align:center">Open files…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog" multiple></label>
     </div>
   </aside>
 
   <div id="top">
     <span id="progress" class="muted"></span>
     <span style="flex:1"></span>
-    <label class="muted">Arriba <select id="up">
+    <label class="muted">Up <select id="up">
       <option value="auto">auto</option><option value="+y">+Y</option><option value="-y">−Y</option>
       <option value="+z">+Z</option><option value="-z">−Z</option><option value="+x">+X</option><option value="-x">−X</option>
     </select></label>
-    <span class="rot" title="Rotación libre (grados). Doble clic en un control lo pone a 0.">
+    <span class="rot" title="Free rotation (degrees). Double-click a control to reset it to 0.">
       <label class="muted">X <input id="rx" type="range" min="-180" max="180" step="1" value="0"><input id="rxn" type="number" min="-180" max="180" step="1" value="0"></label>
       <label class="muted">Y <input id="ry" type="range" min="-180" max="180" step="1" value="0"><input id="ryn" type="number" min="-180" max="180" step="1" value="0"></label>
       <label class="muted">Z <input id="rz" type="range" min="-180" max="180" step="1" value="0"><input id="rzn" type="number" min="-180" max="180" step="1" value="0"></label>
     </span>
-    <button id="rot0" title="Quitar la rotación libre">Rot. 0</button>
-    <button id="center" title="Orbitar alrededor del centro (C)">Centro</button>
-    <button id="reset" title="Encuadrar (F)">Encuadrar</button>
+    <button id="rot0" title="Reset free rotation">Rot. 0</button>
+    <button id="center" title="Orbit around the scene centre (C)">Centre</button>
+    <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
   </div>
 
   <div id="view">
     <div id="fx">
       <details id="lensbox">
-        <summary>📷 Lente y profundidad de campo</summary>
-        <div class="row"><label><input type="checkbox" id="dof"> Activar desenfoque (bokeh)</label></div>
+        <summary>📷 Lens &amp; depth of field</summary>
+        <div class="row"><label><input type="checkbox" id="dof"> Enable depth of field (bokeh)</label></div>
         <div class="row"><span>Focal</span><input id="flen" type="range" min="14" max="200" step="1" value="35"><span class="val" id="flenv">35 mm</span></div>
-        <div class="row"><span>Diafragma</span><select id="fnum"><option>1.2</option><option>1.4</option><option>2</option><option selected>2.8</option><option>4</option><option>5.6</option><option>8</option><option>11</option><option>16</option><option>22</option></select></div>
-        <div class="row"><span>Enfoque</span><input id="fdist" type="range" min="0" max="1000" step="1" value="500"><span class="val" id="fdistv">—</span></div>
-        <div class="row"><button id="pickfocus" title="Clic en la escena para enfocar ese punto (también Alt+clic)">🎯 Enfocar con clic</button>
-          <label class="muted" title="El enfoque sigue al punto alrededor del que orbitas"><input type="checkbox" id="focusfollow" checked> seguir órbita</label></div>
-        <div class="row"><span>Escala escena</span><input id="mpu" type="number" min="0.001" step="0.1" value="1" style="width:64px"><span class="muted">m / unidad</span></div>
+        <div class="row"><span>Aperture</span><select id="fnum"><option>1.2</option><option>1.4</option><option>2</option><option selected>2.8</option><option>4</option><option>5.6</option><option>8</option><option>11</option><option>16</option><option>22</option></select></div>
+        <div class="row"><span>Focus</span><input id="fdist" type="range" min="0" max="1000" step="1" value="500"><span class="val" id="fdistv">—</span></div>
+        <div class="row"><button id="pickfocus" title="Click in the scene to focus on that point (also Alt+click)">🎯 Click to focus</button>
+          <label class="muted" title="Focus follows the point you orbit around"><input type="checkbox" id="focusfollow" checked> follow orbit</label></div>
+        <div class="row"><span>Scene scale</span><input id="mpu" type="number" min="0.001" step="0.1" value="1" style="width:64px"><span class="muted">m / unit</span></div>
         <div class="info" id="dofinfo"></div>
       </details>
       <details id="lightbox">
-        <summary>💡 Foco de luz</summary>
-        <div class="row"><label><input type="checkbox" id="lighton"> Activar foco</label><label class="muted"><input type="checkbox" id="shadows" checked> sombras</label></div>
-        <div class="row"><button id="lightcam" title="Coloca el foco donde está la cámara, apuntando al centro de la órbita">Foco en cámara</button>
-          <button id="mvlight" title="Mover el foco con el manipulador 3D">Mover foco</button><button id="mvtarget" title="Mover el punto al que apunta">Mover objetivo</button></div>
-        <div class="row"><span>Intensidad</span><input id="lint" type="range" min="0" max="400" value="150"><span class="val" id="lintv"></span></div>
-        <div class="row"><span>Luz original</span><input id="lamb" type="range" min="0" max="100" value="35"><span class="val" id="lambv"></span></div>
-        <div class="row"><span>Apertura</span><input id="lcone" type="range" min="5" max="80" value="30"><span class="val" id="lconev"></span></div>
-        <div class="row"><span>Borde suave</span><input id="lsoft" type="range" min="0" max="100" value="40"><span class="val" id="lsoftv"></span></div>
-        <div class="row"><span>Color</span><input id="lcol" type="color" value="#fff1d6"><label class="muted"><input type="checkbox" id="lmarkers" checked> ver foco</label></div>
-        <div class="info" id="lightinfo">Arrastra las flechas del manipulador para mover el foco o su objetivo.</div>
+        <summary>💡 Spotlight</summary>
+        <div class="row"><label><input type="checkbox" id="lighton"> Enable light</label><label class="muted"><input type="checkbox" id="shadows" checked> shadows</label></div>
+        <div class="row"><button id="lightcam" title="Place the light at the camera, aiming at the orbit centre">Light at camera</button>
+          <button id="mvlight" title="Move the light with the 3D gizmo">Move light</button><button id="mvtarget" title="Move the point it aims at">Move target</button><button id="mvboth" title="Move light and target together">Move both</button></div>
+        <div class="row"><span>Intensity</span><input id="lint" type="range" min="0" max="400" value="150"><span class="val" id="lintv"></span></div>
+        <div class="row"><span>Original light</span><input id="lamb" type="range" min="0" max="100" value="35"><span class="val" id="lambv"></span></div>
+        <div class="row"><span>Cone angle</span><input id="lcone" type="range" min="5" max="80" value="30"><span class="val" id="lconev"></span></div>
+        <div class="row"><span>Soft edge</span><input id="lsoft" type="range" min="0" max="100" value="40"><span class="val" id="lsoftv"></span></div>
+        <div class="row"><span>Color</span><input id="lcol" type="color" value="#fff1d6"><label class="muted"><input type="checkbox" id="lmarkers" checked> show light</label></div>
+        <div class="info" id="lightinfo">Drag the gizmo arrows to move the light, its target, or both.</div>
       </details>
     </div>
-    <div id="msg"><div><b>Visor de Gaussian Splats</b><br><span class="muted">Navega a la izquierda.
-      Clic en un .ply para verlo; en una carpeta con fotogramas pulsa «Cargar carpeta como secuencia».</span></div></div>
+    <div id="msg"><div><b>Gaussian Splat Viewer</b><br><span class="muted">Browse on the left.
+      Click a file to view it; in a folder of frames press “Load folder as sequence”.</span></div></div>
     <div id="help">
-      <b>Ratón / trackpad</b><br>Izq.: orbitar · Dcha.: mirar alrededor · Medio, Mayús+izq. o 2 dedos: desplazar · Rueda/pellizco: zoom hacia el cursor · Doble clic: orbitar ese punto<br><br>
-      <b>Moverse (tipo videojuego)</b><br>W A S D o flechas: avanzar / lateral hacia donde miras · Q / E: bajar / subir · Mayús: rápido<br><br>
-      <b>Teclado</b><br>C: orbitar el centro de la escena · F: encuadrar · Alt+clic: enfocar ese punto · Espacio: play/pausa · , y .: fotograma (Mayús: ±10) · Inicio/Fin · L: bucle
+      <b>Mouse / trackpad</b><br>Left: orbit · Right: look around · Middle, Shift+left or two fingers: pan · Wheel/pinch: zoom to cursor · Double-click: orbit that point<br><br>
+      <b>Move (game style)</b><br>W A S D or arrows: forward / strafe towards where you look · Q / E: down / up · Shift: fast<br><br>
+      <b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
     </div>
   </div>
 
   <div id="bar">
-    <button id="first" title="Primero">⏮</button>
-    <button id="prev" title="Anterior (,)">◀︎</button>
-    <button id="play" class="primary" title="Play/Pausa (Espacio)">▶︎ Play</button>
-    <button id="next" title="Siguiente (.)">▶︎|</button>
-    <button id="last" title="Último">⏭</button>
+    <button id="first" title="First">⏮</button>
+    <button id="prev" title="Previous (,)">◀︎</button>
+    <button id="play" class="primary" title="Play/Pause (Space)">▶︎ Play</button>
+    <button id="next" title="Next (.)">▶︎|</button>
+    <button id="last" title="Last">⏭</button>
     <input id="scrub" type="range" min="0" max="0" value="0">
     <span id="frameinfo" class="muted">— / —</span>
     <label class="muted">FPS <select id="fps"><option>6</option><option selected>12</option><option>25</option><option>30</option></select></label>
-    <label class="muted"><input id="loop" type="checkbox" checked> Bucle</label>
-    <label class="muted"><input id="pingpong" type="checkbox"> Ida y vuelta</label>
+    <label class="muted"><input id="loop" type="checkbox" checked> Loop</label>
+    <label class="muted"><input id="pingpong" type="checkbox"> Ping-pong</label>
   </div>
 </div>
 
@@ -284,7 +284,7 @@ async function loadSources(srcs) { // [{name, get:()=>Promise<ArrayBuffer>}]
   if (srcs.length > max) srcs = srcs.slice(0, max);
   for (let i = 0; i < srcs.length; i++) {
     if (token !== loadToken) return;
-    $('progress').textContent = `Cargando ${i + 1}/${srcs.length}…`;
+    $('progress').textContent = `Loading ${i + 1}/${srcs.length}…`;
     try {
       const buf = await srcs[i].get();
       if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
@@ -295,9 +295,9 @@ async function loadSources(srcs) { // [{name, get:()=>Promise<ArrayBuffer>}]
       if (i === 0) { if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
         applyOrientation(); show(0); }
       $('scrub').max = meshes.length - 1;
-    } catch (e) { console.error(srcs[i].name, e); $('progress').textContent = `Error en ${srcs[i].name}: ${e.message}`; }
+    } catch (e) { console.error(srcs[i].name, e); $('progress').textContent = `Error in ${srcs[i].name}: ${e.message}`; }
   }
-  if (token === loadToken) $('progress').textContent = `${meshes.length} fotograma(s)` + (srcs.length >= max ? ` (límite ${max})` : '');
+  if (token === loadToken) $('progress').textContent = `${meshes.length} frame(s)` + (srcs.length >= max ? ` (limit ${max})` : '');
 }
 
 // ---------- navegador de carpetas ----------
@@ -357,20 +357,20 @@ function item(icon, name, meta) { const d = document.createElement('div'); d.cla
   d.innerHTML = '<span></span><span class="n"></span><span class="m"></span>';
   d.children[0].textContent = icon; d.children[1].textContent = name; d.children[2].textContent = meta; return d; }
 async function navigate(parts) {
-  try { curListing = await backend.list(parts); } catch (e) { $('list').textContent = 'No se pudo listar: ' + e.message; return; }
+  try { curListing = await backend.list(parts); } catch (e) { $('list').textContent = 'Could not list: ' + e.message; return; }
   curParts = parts;
   const cr = $('crumbs'); cr.innerHTML = '';
   const mk = (t, p) => { const a = document.createElement('a'); a.textContent = t; a.onclick = () => navigate(p); return a; };
   cr.append(mk(backend.rootName, [])); parts.forEach((p, i) => { cr.append(' / '); cr.append(mk(p, parts.slice(0, i + 1))); });
   const L = $('list'); L.innerHTML = '';
   if (parts.length) { const up = item('⬆︎', '..', ''); up.onclick = () => navigate(parts.slice(0, -1)); L.append(up); }
-  for (const d of curListing.dirs) { const it = item('📁', d.name, d.count ? `${d.count} arch.` : ''); it.onclick = () => navigate([...parts, d.name]); L.append(it); }
+  for (const d of curListing.dirs) { const it = item('📁', d.name, d.count ? `${d.count} ${d.count === 1 ? 'file' : 'files'}` : ''); it.onclick = () => navigate([...parts, d.name]); L.append(it); }
   for (const f of curListing.files) { const it = item('🔹', f.name, (f.size / 1048576).toFixed(1) + ' MB');
     it.onclick = () => { [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
       loadSources([{ name: f.name, get: backend.getter(parts, f.name) }]); };
     L.append(it); }
   $('loaddir').disabled = curListing.files.length < 1;
-  $('loaddir').textContent = curListing.files.length > 1 ? `Cargar carpeta como secuencia (${curListing.files.length})` : 'Cargar carpeta como secuencia';
+  $('loaddir').textContent = curListing.files.length > 1 ? `Load folder as sequence (${curListing.files.length})` : 'Load folder as sequence';
 }
 $('loaddir').onclick = () => { if (!curListing) return; const every = +$('every').value, parts = curParts;
   const fs = curListing.files.map(f => f.name).sort(byName).filter((_, i) => i % every === 0);
@@ -384,13 +384,13 @@ view.addEventListener('drop', e => { e.preventDefault(); fromFiles(e.dataTransfe
 $('pickdir').onclick = async () => {
   if ('showDirectoryPicker' in window) {
     try { const h = await window.showDirectoryPicker({ id: 'splats', mode: 'read' }); backend = fsBackend(h); navigate([]); }
-    catch (e) { if (e.name !== 'AbortError') $('progress').textContent = 'No se pudo abrir la carpeta: ' + e.message; }
+    catch (e) { if (e.name !== 'AbortError') $('progress').textContent = 'Could not open the folder: ' + e.message; }
   } else $('dirinput').click();
 };
 $('dirinput').onchange = e => {
   const fl = e.target.files; if (!fl || !fl.length) return;
   backend = memBackend(fl); navigate([]);
-  $('progress').textContent = `${[...fl].filter(f => EXT.test(f.name)).length} archivos de splats en la carpeta`;
+  $('progress').textContent = `${[...fl].filter(f => EXT.test(f.name)).length} splat files in folder`;
   e.target.value = '';
 };
 if (SERVER && location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
@@ -402,11 +402,11 @@ if (SERVER && location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
   else navigate([]);
 }
 else $('list').innerHTML = '<div class="item muted" style="cursor:default;white-space:normal">' +
-  'Pulsa «Abrir carpeta…» para navegar por una carpeta de tu disco.<br><br>' +
-  'Los archivos se leen en tu navegador; no se suben a ningún sitio.</div>';
+  'Press “Open folder…” to browse a folder on your disk.<br><br>' +
+  'Files are read in your browser; nothing is uploaded.</div>';
 
 // ---------- controles ----------
-function play() { if (meshes.length < 2) return; playing = true; $('play').textContent = '❚❚ Pausa'; acc = 0; lastT = performance.now(); }
+function play() { if (meshes.length < 2) return; playing = true; $('play').textContent = '❚❚ Pause'; acc = 0; lastT = performance.now(); }
 function stop() { playing = false; $('play').textContent = '▶︎ Play'; }
 $('play').onclick = () => playing ? stop() : play();
 $('prev').onclick = () => { stop(); show(cur - 1); };
@@ -516,7 +516,7 @@ function applyLens() {
   // profundidad de campo aproximada (CoC admisible 0,03 mm)
   const c = 0.03, H = (f * f) / (N * c) / 1000 + f / 1000, s = focusM;
   const near = H * s / (H + (s - f / 1000)), far = s < H ? H * s / (H - (s - f / 1000)) : Infinity;
-  $('dofinfo').textContent = on ? `Nítido de ${fmtM(near)} a ${far === Infinity ? '∞' : fmtM(far)} · hiperfocal ${fmtM(H)}` : `Campo de visión ${camera.fov.toFixed(1)}°`;
+  $('dofinfo').textContent = on ? `Sharp from ${fmtM(near)} to ${far === Infinity ? '∞' : fmtM(far)} · hyperfocal ${fmtM(H)}` : `Field of view ${camera.fov.toFixed(1)}°`;
 }
 for (const id of ['flen', 'fnum', 'mpu', 'dof']) $(id).addEventListener('input', applyLens);
 $('fnum').addEventListener('change', applyLens);
@@ -538,8 +538,8 @@ renderer.domElement.addEventListener('pointerdown', e => {
   if (e.button !== 0 || !(picking || e.altKey)) return;
   const h = splatHit(e);
   if (h) { focusM = h.distance * (+$('mpu').value || 1); $('focusfollow').checked = false;
-    if (!$('dof').checked) $('dof').checked = true; applyLens(); $('progress').textContent = `Enfocado a ${fmtM(focusM)}`; }
-  else $('progress').textContent = 'No hay splats bajo el cursor';
+    if (!$('dof').checked) $('dof').checked = true; applyLens(); $('progress').textContent = `Focused at ${fmtM(focusM)}`; }
+  else $('progress').textContent = 'No splats under the cursor';
   if (picking) $('pickfocus').click();
   e.stopImmediatePropagation();
 }, true);
@@ -553,10 +553,17 @@ const lightObj = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.M
 const targetObj = new THREE.Mesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshBasicMaterial({ color: 0x5b9dff, wireframe: true }));
 const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xffd27a }));
 for (const o of [lightObj, targetObj, beam]) { o.visible = false; scene.add(o); }
+const bothProxy = new THREE.Object3D(); scene.add(bothProxy);   // punto medio para mover foco + objetivo juntos
+const bothLast = new THREE.Vector3();
 const tc = new TransformControls(camera, renderer.domElement);
 scene.add(tc.getHelper());
 tc.addEventListener('dragging-changed', e => { controls.enabled = !e.value; if (!e.value) requestRelight(true); });
-tc.addEventListener('objectChange', () => { updateMarkers(); requestRelight(); });
+tc.addEventListener('objectChange', () => {
+  if (tc.object === bothProxy) {   // desplaza foco y objetivo con el mismo vector
+    const d = bothProxy.position.clone().sub(bothLast); bothLast.copy(bothProxy.position);
+    lightObj.position.add(d); targetObj.position.add(d);
+  }
+  updateMarkers(); requestRelight(); });
 
 let lightVersion = 0, relightDirty = false, relightForce = false, lastRelight = 0;
 function getCache(mesh) {
@@ -651,7 +658,7 @@ function relight(mesh) {
   }
   mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.();
   e.version = lightVersion;
-  $('lightinfo').textContent = `${N.toLocaleString('es')} splats iluminados en ${Math.round(performance.now() - t0)} ms`;
+  $('lightinfo').textContent = `${N.toLocaleString('en')} splats lit in ${Math.round(performance.now() - t0)} ms`;
 }
 function requestRelight(force) { lightVersion++; relightDirty = true; if (force) relightForce = true; }
 function updateMarkers() {
@@ -668,17 +675,26 @@ function lightFromCamera() {
   const up = new THREE.Vector3(0, 1, 0).multiplyScalar(off.length() * 0.35);
   lightObj.position.copy(controls.target).add(off.multiplyScalar(0.8)).add(up);
   targetObj.position.copy(controls.target);
+  if (tc.object === bothProxy) { bothProxy.position.addVectors(lightObj.position, targetObj.position).multiplyScalar(0.5); bothLast.copy(bothProxy.position); }
   updateMarkers(); requestRelight(true);
 }
 $('lighton').addEventListener('change', () => {
   if (!$('lighton').checked) for (const [m, e] of lightCache) restoreMesh(m, e);
   if ($('lighton').checked && !lightObj.userData.placed) { lightObj.userData.placed = true; lightFromCamera(); }
-  if ($('lighton').checked && !tc.object) tc.attach(lightObj);
+  if ($('lighton').checked && !tc.object) gizmo('light');
   updateMarkers(); requestRelight(true);
 });
-$('lightcam').onclick = () => { if (!$('lighton').checked) { $('lighton').checked = true; lightObj.userData.placed = true; tc.attach(lightObj); } lightFromCamera(); };
-$('mvlight').onclick = () => { tc.attach(lightObj); $('mvlight').classList.add('on'); $('mvtarget').classList.remove('on'); updateMarkers(); };
-$('mvtarget').onclick = () => { tc.attach(targetObj); $('mvtarget').classList.add('on'); $('mvlight').classList.remove('on'); updateMarkers(); };
+$('lightcam').onclick = () => { if (!$('lighton').checked) { $('lighton').checked = true; lightObj.userData.placed = true; gizmo('light'); } lightFromCamera(); };
+function gizmo(which) {
+  const obj = which === 'light' ? lightObj : which === 'target' ? targetObj : bothProxy;
+  if (which === 'both') { bothProxy.position.addVectors(lightObj.position, targetObj.position).multiplyScalar(0.5); bothLast.copy(bothProxy.position); }
+  tc.attach(obj);
+  for (const [id, w] of [['mvlight', 'light'], ['mvtarget', 'target'], ['mvboth', 'both']]) $(id).classList.toggle('on', w === which);
+  updateMarkers();
+}
+$('mvlight').onclick = () => gizmo('light');
+$('mvtarget').onclick = () => gizmo('target');
+$('mvboth').onclick = () => gizmo('both');
 for (const id of ['lint', 'lamb', 'lcone', 'lsoft', 'lcol', 'shadows']) $(id).addEventListener('input', () => { showVals(); updateMarkers(); requestRelight(); });
 $('lmarkers').addEventListener('change', updateMarkers);
 function showVals() { $('lintv').textContent = (+$('lint').value / 100).toFixed(1); $('lambv').textContent = $('lamb').value + '%';
