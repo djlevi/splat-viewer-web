@@ -99,7 +99,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
-    <span id="appver" class="muted" title="App version">v11</span>
+    <span id="appver" class="muted" title="App version">v12</span>
   </div>
 
   <div id="view">
@@ -298,14 +298,46 @@ function frameCamera() {
 let meshes = [], names = [], cur = 0, playing = false, dir = 1, acc = 0, lastT = 0, loadToken = 0;
 const baseStore = new WeakMap(); // mesh -> color original empaquetado (siempre, 4 B/splat)
 const litVer = new WeakMap();    // mesh -> versión de luz con la que está iluminado (-1 = original)
-function clearAll() { stopDyn(); for (const m of new Set(meshes)) { baseGroup.remove(m); m.dispose?.(); } meshes = []; names = []; holdIdx = null; }
+function clearAll() { stopDyn(); if (player) { baseGroup.remove(player); player.dispose?.(); player = null; } for (const m of new Set(meshes)) { baseGroup.remove(m); m.dispose?.(); } meshes = []; names = []; holdIdx = null; }
+// ---------- reproductor de secuencias: una sola malla de tamaño fijo ----------
+// Spark reordena TODOS los splats de la escena (escenario incluido) antes de mostrar una malla distinta o con otro
+// número de splats. Con una única malla de capacidad fija en la que se copia cada fotograma, el cambio se ve al
+// instante y el reordenado se hace después, sin tirones. Los fotogramas quedan como datos (sin textura en la GPU).
+let player = null;
+const SHW = { sh1: 2, sh2: 4, sh3: 4 };   // palabras de 32 bits por splat
+const roundCap = n => Math.max(2048, Math.ceil(n / 2048) * 2048);
+function makePlayer(cap, like) {
+  const extra = {}; for (const k in SHW) if (like?.packedSplats?.extra?.[k]) extra[k] = new Uint32Array(cap * SHW[k]);
+  const ps = new PackedSplats({ packedArray: new Uint32Array(cap * 4), numSplats: cap, extra });
+  const m = new SplatMesh({ packedSplats: ps }); m.userData = { cap, n: 0, src: null };
+  return m;
+}
+function copyToPlayer(src) {
+  const s = src.packedSplats, n = s.numSplats;
+  if (!player || n > player.userData.cap || (!!s.extra?.sh1 !== !!player.packedSplats.extra.sh1)) {   // crecer (cambia el mapeo una sola vez)
+    const old = player; player = makePlayer(roundCap(n * 1.25), src); baseGroup.add(player);
+    if (old) { baseGroup.remove(old); old.dispose?.(); }
+  }
+  const ps = player.packedSplats, prev = player.userData.n;
+  ps.packedArray.set(s.packedArray.subarray(0, n * 4)); if (prev > n) ps.packedArray.fill(0, n * 4, prev * 4);
+  ps.splatEncoding = { ...s.splatEncoding };
+  for (const k in SHW) { const a = ps.extra[k], b = s.extra?.[k]; if (!a || !b) continue; const w = SHW[k];
+    a.set(b.subarray(0, n * w)); if (prev > n) a.fill(0, n * w, prev * w);
+    const t = ps.extra[k + 'Texture']; if (t?.value) t.value.needsUpdate = true; }
+  player.userData.n = n; player.userData.src = src;
+  ps.needsUpdate = true; player.updateVersion?.();
+}
+const displayMesh = () => player || meshes[cur];
 function show(i) {
   if (!meshes.length) return;
   i = Math.max(0, Math.min(meshes.length - 1, i));
   if (dyn) {   // .trigsbin: una sola malla; el fotograma se calcula en el worker
     cur = i; requestDyn(i * dyn.every);
-  } else {
+  } else if (player || meshes[i].userData.seq) {
     // con foco: un fotograma que aún no tiene luz no se muestra; se mantiene el actual hasta que el worker lo ilumine
+    if ($('lighton').checked && !isLit(meshes[i]) && player?.userData.n) { holdIdx = i; cur = cur; return; }
+    holdIdx = null; cur = i; copyToPlayer(meshes[i]);
+  } else {
     if ($('lighton').checked && meshes[i] !== meshes[cur] && !isLit(meshes[i]) && meshes[cur]?.visible) { holdIdx = i; return; }
     holdIdx = null;
     if (meshes[cur] && cur !== i) meshes[cur].visible = false;
@@ -415,6 +447,7 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
         if (!$('shcol').checked && /\.ply$/i.test(src.name)) buf = stripSH(buf);
         if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
         mesh = new SplatMesh({ fileBytes: buf, fileName: src.name });
+        if (srcs.length > 1) await mesh.initialized;   // secuencia: hace falta el dato decodificado para el reproductor
       } else {
         // 1) vista previa rápida (solo PLY y archivo único)
         if (single && /\.ply$/i.test(src.name)) {
@@ -445,7 +478,10 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
         if (i === 0 && !sceneInfo) sceneInfo = analyseMesh(mesh);
       }
       if (token !== loadToken) { mesh.dispose?.(); return; }
-      mesh.visible = false; baseGroup.add(mesh); meshes.push(mesh); names.push(src.name);
+      // secuencia de archivos normales: los fotogramas son datos; se muestran a través del reproductor
+      if (srcs.length > 1 && !mesh.packedSplats?.lodSplats && mesh.packedSplats?.packedArray) mesh.userData.seq = true;
+      else { mesh.visible = false; baseGroup.add(mesh); }
+      meshes.push(mesh); names.push(src.name);
       if (i === 0) { const hadInfo = !!sceneInfo; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
         if (!preview || !hadInfo) applyOrientation(); show(0); }
       $('scrub').max = meshes.length - 1;
@@ -642,10 +678,14 @@ async function loadTrigs(src, token) {
     const frameNo = data.frame;
     const apply = (lit, ver) => {
       if (!dyn || dyn.workers !== workers) return;
-      const arr = ps.packedArray, base = new Uint32Array(k);
+      // número de splats constante (relleno con splats vacíos): Spark muestra el fotograma sin esperar al reordenado
+      const prevN = dyn.n || 0;
+      if (!dyn.cap || k > dyn.cap) dyn.cap = Math.min(ps.maxSplats, roundCap(k * 1.3));
+      const arr = ps.packedArray, base = new Uint32Array(dyn.cap);
       for (let i = 0; i < k; i++) base[i] = full[i * 4];
       arr.set(full); if (lit) for (let i = 0; i < k; i++) arr[i * 4] = lit[i];
-      arr.fill(0, k * 4, Math.max(k, ps.numSplats) * 4); ps.numSplats = k;
+      if (prevN > k) arr.fill(0, k * 4, prevN * 4);
+      ps.numSplats = dyn.cap; dyn.n = k;
       ps.needsUpdate = true; mesh.updateVersion?.();
       baseStore.set(mesh, base); geomStamp.set(mesh, (geomStamp.get(mesh) || 0) + 1); litVer.set(mesh, lit ? ver : -1);
       dyn.busy = false; dyn.shown = frameNo; afterApply(k);
@@ -811,7 +851,7 @@ renderer.domElement.addEventListener('dblclick', e => {
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, camera);
-  const hit = meshes[cur] ? ray.intersectObject(meshes[cur], false)[0] : null;   // punto real de los splats si lo hay
+  const dm = displayMesh(), hit = dm ? ray.intersectObject(dm, false)[0] : null;   // punto real de los splats si lo hay
   if (hit) { const delta = hit.point.clone().sub(controls.target); controls.target.add(delta); camera.position.add(delta); controls.update(); return; }
   const dist = camera.position.distanceTo(controls.target);
   const p = ray.ray.at(dist, new THREE.Vector3());
@@ -916,7 +956,7 @@ function splatHit(e) {
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, camera);
-  const hits = meshes[cur] ? rc.intersectObject(meshes[cur], false) : [];
+  const dm = displayMesh(), hits = dm ? rc.intersectObject(dm, false) : [];
   return hits.length ? hits[0] : null;
 }
 renderer.domElement.addEventListener('pointerdown', e => {
@@ -1033,8 +1073,9 @@ function lightDrain() {
 }
 // parámetros de la luz en el espacio local de la malla
 function lightParams(mesh) {
-  mesh.updateMatrixWorld(true);
-  const inv = mesh.matrixWorld.clone().invert();
+  const ref = mesh.userData.seq ? (player || mesh) : mesh;   // los fotogramas de una secuencia se ven a través del reproductor
+  ref.updateMatrixWorld(true);
+  const inv = ref.matrixWorld.clone().invert();
   const Lp = lightObj.position.clone().applyMatrix4(inv), Lt = targetObj.position.clone().applyMatrix4(inv);
   const D = Lt.clone().sub(Lp).normalize();
   const helper = Math.abs(D.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
@@ -1067,7 +1108,7 @@ function lightMesh(mesh, prio) {
     if ((litVer.get(mesh) ?? -1) > ver) return;
     const arr = ps.packedArray; for (let i = 0; i < out.length; i++) arr[i * 4] = out[i];
     ps.needsUpdate = true; mesh.updateVersion?.(); litVer.set(mesh, ver);
-    if (mesh === meshes[cur]) $('lightinfo').textContent = `${out.length.toLocaleString('en')} splats lit in ${Math.round(ms)} ms (background)`;
+    if (mesh === meshes[cur]) { $('lightinfo').textContent = `${out.length.toLocaleString('en')} splats lit in ${Math.round(ms)} ms (background)`; if (player && player.userData.src === mesh) copyToPlayer(mesh); }
     if (holdIdx != null && meshes[holdIdx] === mesh) { const i = holdIdx; holdIdx = null; show(i); }
   });
 }
@@ -1095,6 +1136,7 @@ function restoreMesh(mesh) {
   if ((litVer.get(mesh) ?? -1) === -1) return;
   for (let i = 0; i < base.length; i++) arr[i * 4] = base[i];
   mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.(); litVer.set(mesh, -1);
+  if (player && player.userData.src === mesh) copyToPlayer(mesh);
 }
 function requestRelight() { lightVersion++; }
 function updateMarkers() {
@@ -1202,7 +1244,7 @@ async function addLayer(src) {
 $('addlayer').onchange = e => { const f = e.target.files?.[0]; if (f) addLayer(srcFromFile(f.name, f.size, async () => f)); e.target.value = ''; };
 renderLayers();
 
-if (new URLSearchParams(location.search).has('debug')) window.__dbg = { camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
+if (new URLSearchParams(location.search).has('debug')) window.__dbg = { spark, get player() { return player; }, camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
 let prevT = performance.now();
 frameCamera();
 applyLens();
