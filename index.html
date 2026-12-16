@@ -60,7 +60,8 @@
       <label class="muted">Cargar 1 de cada <select id="every"><option selected>1</option><option>2</option><option>4</option><option>8</option></select> fotogramas</label>
       <label class="muted">Máximo <select id="maxframes"><option>32</option><option>64</option><option selected>130</option><option>260</option><option value="100000">todos</option></select> fotogramas en memoria</label>
       <button id="loaddir" class="primary" disabled>Cargar carpeta como secuencia</button>
-      <button id="pickdir" style="display:none">Abrir carpeta…</button>
+      <button id="pickdir">Abrir carpeta…</button>
+      <input id="dirinput" type="file" webkitdirectory multiple>
       <label class="btn" style="text-align:center">Abrir archivos…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog" multiple></label>
     </div>
   </aside>
@@ -287,6 +288,28 @@ function fsBackend(rootHandle) {
     getter(parts, name) { return async () => (await (await (await resolve(parts)).getFileHandle(name)).getFile()).arrayBuffer(); },
   };
 }
+function memBackend(fileList) {  // carpeta elegida con <input webkitdirectory> (Safari, Firefox, Chrome)
+  const root = { dirs: new Map(), files: new Map() }; let rootName = 'carpeta';
+  for (const f of fileList) {
+    const rel = (f.webkitRelativePath || f.name).split('/').filter(Boolean);
+    if (rel.length > 1) rootName = rel[0];
+    const parts = rel.length > 1 ? rel.slice(1, -1) : [], name = rel[rel.length - 1];
+    if (parts.some(p => p.startsWith('.')) || name.startsWith('.')) continue;
+    let node = root;
+    for (const p of parts) { if (!node.dirs.has(p)) node.dirs.set(p, { dirs: new Map(), files: new Map() }); node = node.dirs.get(p); }
+    if (EXT.test(name)) node.files.set(name, f);
+  }
+  const prune = n => { for (const [k, c] of n.dirs) { prune(c); if (!c.files.size && !c.dirs.size) n.dirs.delete(k); } };
+  prune(root);  // oculta carpetas sin splats
+  const find = parts => parts.reduce((n, p) => n.dirs.get(p), root);
+  return {
+    rootName,
+    async list(parts) { const n = find(parts);
+      return { dirs: [...n.dirs].map(([name, c]) => ({ name, count: c.files.size })).sort((a, b) => byName(a.name, b.name)),
+               files: [...n.files].map(([name, f]) => ({ name, size: f.size })).sort((a, b) => byName(a.name, b.name)) }; },
+    getter(parts, name) { const f = find(parts).files.get(name); return () => f.arrayBuffer(); },
+  };
+}
 let backend = null, curParts = [], curListing = null;
 function item(icon, name, meta) { const d = document.createElement('div'); d.className = 'item';
   d.innerHTML = '<span></span><span class="n"></span><span class="m"></span>';
@@ -316,13 +339,18 @@ const fromFiles = list => { const every = +$('every').value;
 $('files').onchange = e => fromFiles(e.target.files);
 view.addEventListener('dragover', e => e.preventDefault());
 view.addEventListener('drop', e => { e.preventDefault(); fromFiles(e.dataTransfer.files); });
-if ('showDirectoryPicker' in window) {
-  $('pickdir').style.display = '';
-  $('pickdir').onclick = async () => {
+$('pickdir').onclick = async () => {
+  if ('showDirectoryPicker' in window) {
     try { const h = await window.showDirectoryPicker({ id: 'splats', mode: 'read' }); backend = fsBackend(h); navigate([]); }
     catch (e) { if (e.name !== 'AbortError') $('progress').textContent = 'No se pudo abrir la carpeta: ' + e.message; }
-  };
-}
+  } else $('dirinput').click();
+};
+$('dirinput').onchange = e => {
+  const fl = e.target.files; if (!fl || !fl.length) return;
+  backend = memBackend(fl); navigate([]);
+  $('progress').textContent = `${[...fl].filter(f => EXT.test(f.name)).length} archivos de splats en la carpeta`;
+  e.target.value = '';
+};
 if (SERVER && location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
   backend = serverBackend;
   // ?src=ruta/relativa.ply carga un archivo directamente (útil para enlaces y pruebas)
@@ -332,7 +360,7 @@ if (SERVER && location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
   else navigate([]);
 }
 else $('list').innerHTML = '<div class="item muted" style="cursor:default;white-space:normal">' +
-  ('showDirectoryPicker' in window ? 'Pulsa «Abrir carpeta…» para navegar por una carpeta de tu disco.<br><br>' : 'Este navegador no permite elegir carpetas: usa «Abrir archivos…» (⌘A para todos) o arrastra los archivos aquí.<br><br>') +
+  'Pulsa «Abrir carpeta…» para navegar por una carpeta de tu disco.<br><br>' +
   'Los archivos se leen en tu navegador; no se suben a ningún sitio.</div>';
 
 // ---------- controles ----------

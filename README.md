@@ -7,7 +7,7 @@ Runs entirely in the browser: files are read on the device and never uploaded. R
 **Formats:** PLY (3DGS), SPZ, SPLAT, KSPLAT, SOG.
 
 ## Usage
-- **Open folder…** (Chrome / Edge): browse a folder on your disk from the side panel. Click a file to view it, or **Load folder as sequence** to play every frame in it (sorted by name).
+- **Open folder…** (any browser; Chrome/Edge use the File System Access API, Safari/Firefox a folder upload picker): browse a folder on your disk from the side panel. Click a file to view it, or **Load folder as sequence** to play every frame in it (sorted by name).
 - **Open files…** or drag & drop: any browser. Select several files to play them as a sequence.
 - To limit memory with long sequences, load 1 of every N frames and/or cap the number of frames.
 
