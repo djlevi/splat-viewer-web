@@ -36,3 +36,7 @@ Install it as an app from Chrome (install icon in the address bar) or on iPhone/
 python3 serve.py /path/to/splats
 ```
 It only listens on 127.0.0.1.
+
+## License
+
+MIT © djlevi (see `LICENSE`). Uses [three.js](https://github.com/mrdoob/three.js) and [Spark](https://github.com/sparkjsdev/spark), both MIT, loaded from their CDNs.
