@@ -100,7 +100,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
-    <span id="appver" class="muted" title="App version">v14</span>
+    <span id="appver" class="muted" title="App version">v15</span>
   </div>
 
   <div id="view">
@@ -132,6 +132,7 @@
         <summary>🧩 Layers</summary>
         <div class="row"><label class="btn" title="Add a splat on top of the current scene (e.g. a subject on a set). Shift+click a file in the folder list does the same.">＋ Add splat…<input id="addlayer" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.rad"></label></div>
         <div class="row"><span>Gizmo</span><button id="lmove" class="on" title="Move">Move</button><button id="lrot" title="Rotate">Rotate</button><button id="lscale" title="Scale (uniform)">Scale</button></div>
+        <div class="row"><span>Size</span><input id="lsize" type="range" min="-1000" max="1000" step="1" value="0" title="Scale of the selected layer (double-click: 100%)"><input id="lsizen" type="number" min="1" max="10000" step="1" value="100" style="width:58px;background:#262a32;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 4px;font:inherit"><span class="muted">%</span></div>
         <div class="row"><button id="hidegiz" title="Hide all gizmos (layers and light) — G">Hide gizmos</button></div>
         <div id="layerlist"></div>
         <div class="info" id="layerinfo">✥ puts the gizmo on that layer (only one gizmo is active at a time: a layer or the light). To put a sequence into a set: open the set, tick “Add on top” on the left, then load the sequence.</div>
@@ -1205,17 +1206,34 @@ showVals();
 // =====================================================================
 const layers = [];   // { name, group, mesh, visible }
 let selLayer = null;
-const ltc = new TransformControls(camera, renderer.domElement);
+const ltc = new TransformControls(camera, renderer.domElement); ltc.setSize(1.25);
 scene.add(ltc.getHelper());
 ltc.addEventListener('dragging-changed', e => { controls.enabled = !e.value; if (!e.value) requestRelight(true); });
-ltc.addEventListener('objectChange', () => { if (ltc.mode === 'scale') { const g = ltc.object, v = g.scale; const k = (v.x + v.y + v.z) / 3; v.set(k, k, k); } requestRelight(); });
+// escala uniforme: manda el eje que se arrastra (o el cubo central), no la media de los tres
+let scaleStart = 1;
+ltc.addEventListener('mouseDown', () => { if (ltc.object) scaleStart = ltc.object.scale.x; });
+ltc.addEventListener('objectChange', () => {
+  if (ltc.mode === 'scale' && ltc.object) {
+    const v = ltc.object.scale, d = [v.x, v.y, v.z].map(c => Math.abs(c - scaleStart));
+    const k = Math.max(0.001, [v.x, v.y, v.z][d.indexOf(Math.max(...d))]); v.set(k, k, k);
+  }
+  syncSize(); requestRelight(); });
+// tamaño de la capa seleccionada: deslizador logarítmico (1 %–10 000 %) y valor exacto
+const SIZE_LOG = Math.log(100) / 1000;
+function syncSize() { const g = selLayer?.group, k = g ? g.scale.x : 1;
+  $('lsize').value = Math.round(Math.log(k) / SIZE_LOG); $('lsizen').value = Math.round(k * 100);
+  $('lsize').disabled = $('lsizen').disabled = !g; }
+function setSize(k) { const g = selLayer?.group; if (!g) return; k = Math.min(100, Math.max(0.01, k)); g.scale.setScalar(k); syncSize(); requestRelight(); }
+$('lsize').oninput = () => setSize(Math.exp(+$('lsize').value * SIZE_LOG));
+$('lsize').ondblclick = () => setSize(1);
+$('lsizen').onchange = () => setSize((+$('lsizen').value || 100) / 100);
 function setLayerMode(m) { ltc.setMode(m); for (const [id, x] of [['lmove', 'translate'], ['lrot', 'rotate'], ['lscale', 'scale']]) $(id).classList.toggle('on', x === m); }
 $('lmove').onclick = () => setLayerMode('translate'); $('lrot').onclick = () => setLayerMode('rotate'); $('lscale').onclick = () => setLayerMode('scale');
 const baseLayer = { isBase: true, group: baseGroup, visible: true,
   get name() { return (dyn || meshes.length > 1 ? 'Sequence · ' : 'Base · ') + ((names[0] || 'scene').split(' · ')[0]); } };
 function selectLayer(L) {
   if (L && tc.object) lightGizmoOff();   // solo un gizmo activo: una capa o la luz
-  selLayer = L; if (L && L.visible) ltc.attach(L.group); else ltc.detach();
+  selLayer = L; if (L && L.visible) ltc.attach(L.group); else ltc.detach(); syncSize();
   ltc.getHelper().visible = !!(L && L.visible) && !gizmosHidden; ltc.enabled = !gizmosHidden;
   renderLayers();
 }
@@ -1237,7 +1255,7 @@ function renderLayers() {
     const eye = document.createElement('button'); eye.textContent = L.visible ? '👁' : '—'; eye.title = 'Show / hide';
     eye.onclick = () => { L.visible = !L.visible; L.group.visible = L.visible; if (L === selLayer) selectLayer(L); else renderLayers(); requestRelight(true); };
     const rs = document.createElement('button'); rs.textContent = '⟲'; rs.title = 'Reset its placement';
-    rs.onclick = () => { if (L.isBase) { baseGroup.position.copy(baseGroup.userData.home || new THREE.Vector3()); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); } else placeLayer(L); requestRelight(true); };
+    rs.onclick = () => { setTimeout(syncSize); if (L.isBase) { baseGroup.position.copy(baseGroup.userData.home || new THREE.Vector3()); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); } else placeLayer(L); requestRelight(true); };
     const del = document.createElement('button'); del.textContent = '✕'; del.title = 'Remove';
     del.onclick = () => { if (selLayer === L) selectLayer(null); holder.remove(L.group); L.mesh.dispose?.(); layers.splice(layers.indexOf(L), 1); renderLayers(); };
     if (L.isBase) d.append(n, gz, eye, rs); else d.append(n, gz, eye, rs, del); box.append(d);
