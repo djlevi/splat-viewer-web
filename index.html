@@ -96,6 +96,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
+    <span id="appver" class="muted" title="App version">v9</span>
   </div>
 
   <div id="view">
@@ -866,7 +867,7 @@ renderer.setAnimationLoop(now => {
 });
 </script>
 <script>
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update());
 </script>
 </body>
 </html>
