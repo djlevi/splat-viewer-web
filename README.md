@@ -26,7 +26,13 @@ Files over 256 MB load progressively: a quick preview (a uniform 1-in-N sample o
 A `.trigsbin` file stores how each splat moves, not one file per frame. The viewer computes every frame on the fly in background workers (the TRiGS motion model: per-splat SE(3) motion with quadratic Bézier coefficients and a Gaussian temporal opacity window, as described in the [TRiGS paper](https://arxiv.org/abs/2604.00538)), so a 300 MB file plays as a full sequence without unpacking it to disk. This is an independent implementation from the published equations and the open (MIT) file format; it does not include code from the AGPL-licensed trainer. Colour uses the base (view-independent) term only. Sample sequences are available on the Open4DGS site; they require attribution.
 
 ## Layers
-Use *Layers → Add splat…* (or Shift+click a file in the folder list) to place another splat on top of the current scene — for example a subject from a 4D sequence inside a scanned set. Select a layer — or the base scene/sequence itself — and use the gizmo to move, rotate or scale it; *Hide gizmos* (or G) hides every gizmo, including the light's. The spotlight lights layers too.
+Combine several splats, for example a 4D performer inside a scanned set:
+
+1. Open the set.
+2. Tick *Add on top (keep current scene)* in the side panel (or hold Shift when clicking a file or *Load folder as sequence*).
+3. Load the sequence (a folder of PLY frames or a `.trigsbin`). The set becomes a layer and the sequence is placed at its centre without moving the camera.
+
+Single files opened this way are added as static layers. Each row in *Layers* has ✥ to put the gizmo on that layer (move / rotate / scale), 👁 to hide it and ⟲ to reset its placement. Only one gizmo is active at a time — a layer or the light — and *Hide gizmos* (G) hides them all. The spotlight lights every layer.
 
 ## Smooth playback and memory
 Sequences play through a single fixed-size splat buffer: each frame is copied into it, so the renderer shows it immediately and re-sorts afterwards, even with a large static set loaded as a layer. Frames that are not on screen use no GPU memory. Lighting is computed in background workers and frames are lit ahead of playback, so the animation never blocks and a frame is never shown unlit. For long PLY sequences, untick *View-dependent colour (SH)* before loading: frames load without spherical-harmonic coefficients, using about 2–4× less memory. *Load 1 of every N frames* and *Max frames in memory* reduce it further.

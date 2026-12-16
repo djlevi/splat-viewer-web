@@ -76,6 +76,7 @@
       <label class="muted" title="Files over 256 MB: quick preview first, then full detail streamed with level of detail (LoD)"><input type="checkbox" id="lodbig" checked> Progressive + LoD for big files</label>
       <label class="muted" title="Spherical harmonics: colour that changes with the viewing angle. Off = about 4× less memory and smoother playback for long sequences."><input type="checkbox" id="shcol" checked> View-dependent colour (SH)</label>
       <label class="muted">Detail <select id="lodscale"><option value="0.5">low</option><option value="1" selected>normal</option><option value="2">high</option><option value="3">ultra</option></select></label>
+      <label class="muted" title="Whatever you open next (a file, a folder as sequence or a .trigsbin) is added on top of the current scene as a new layer. Shift+click does the same once."><input type="checkbox" id="ontop"> Add on top (keep current scene)</label>
       <button id="loaddir" class="primary" disabled>Load folder as sequence</button>
       <button id="pickdir">Open folder…</button>
       <input id="dirinput" type="file" webkitdirectory multiple>
@@ -99,7 +100,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
-    <span id="appver" class="muted" title="App version">v12</span>
+    <span id="appver" class="muted" title="App version">v13</span>
   </div>
 
   <div id="view">
@@ -133,7 +134,7 @@
         <div class="row"><span>Gizmo</span><button id="lmove" class="on" title="Move">Move</button><button id="lrot" title="Rotate">Rotate</button><button id="lscale" title="Scale (uniform)">Scale</button></div>
         <div class="row"><button id="hidegiz" title="Hide all gizmos (layers and light) — G">Hide gizmos</button></div>
         <div id="layerlist"></div>
-        <div class="info" id="layerinfo">Click a name to move, rotate or scale it with the gizmo — the base scene or sequence too.</div>
+        <div class="info" id="layerinfo">✥ puts the gizmo on that layer (only one gizmo is active at a time: a layer or the light). To put a sequence into a set: open the set, tick “Add on top” on the left, then load the sequence.</div>
       </details>
     </div>
     <div id="msg"><div><b>Gaussian Splat Viewer</b><br><span class="muted">Browse on the left.
@@ -141,7 +142,7 @@
     <div id="help">
       <b>Mouse / trackpad</b><br>Left: orbit · Right: look around · Middle, Shift+left or two fingers: pan · Wheel/pinch: zoom to cursor · Double-click: orbit that point<br><br>
       <b>Move (game style)</b><br>W A S D or arrows: forward / strafe relative to the current view · Q / E: down / up relative to the view · Shift: fast<br><br>
-      <b>Layers</b><br>Shift+click a file in the list to add it on top of the scene, then drag the gizmo to place it · G: hide / show gizmos<br><br><b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
+      <b>Layers</b><br>Shift+click a file (or Shift+“Load folder as sequence”) to add it on top of the current scene · ✥: gizmo on that layer · G: hide / show gizmos<br><br><b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
     </div>
   </div>
 
@@ -298,7 +299,7 @@ function frameCamera() {
 let meshes = [], names = [], cur = 0, playing = false, dir = 1, acc = 0, lastT = 0, loadToken = 0;
 const baseStore = new WeakMap(); // mesh -> color original empaquetado (siempre, 4 B/splat)
 const litVer = new WeakMap();    // mesh -> versión de luz con la que está iluminado (-1 = original)
-function clearAll() { stopDyn(); if (player) { baseGroup.remove(player); player.dispose?.(); player = null; } for (const m of new Set(meshes)) { baseGroup.remove(m); m.dispose?.(); } meshes = []; names = []; holdIdx = null; }
+function clearAll() { stopDyn(); baseGroup.userData.home = null; if (player) { baseGroup.remove(player); player.dispose?.(); player = null; } for (const m of new Set(meshes)) { baseGroup.remove(m); m.dispose?.(); } meshes = []; names = []; holdIdx = null; }
 // ---------- reproductor de secuencias: una sola malla de tamaño fijo ----------
 // Spark reordena TODOS los splats de la escena (escenario incluido) antes de mostrar una malla distinta o con otro
 // número de splats. Con una única malla de capacidad fija en la que se copia cada fotograma, el cambio se ve al
@@ -429,10 +430,16 @@ function analyseMesh(mesh) {
   return pts.length > 50 ? analyse(pts) : null;
 }
 
-async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
-  const token = ++loadToken; stop(); clearAll(); sceneInfo = null; $('msg').style.display = 'none';
+async function loadSources(srcs, onTop) { // [{name, size, get, openStream, url?}]
   const tb = srcs.find(s => /\.trigsbin$/i.test(s.name));
-  if (tb) { try { await loadTrigs(tb, token); } catch (e) { console.error(e); $('progress').textContent = `Error in ${tb.name}: ${e.message}`; } return; }
+  // "encima": se conserva la escena actual; un archivo suelto se añade como capa, una secuencia pasa a ser la capa animada
+  let keep = (onTop ?? $('ontop').checked) && !!sceneInfo && (meshes.length > 0 || layers.length > 0);
+  if (keep && srcs.length === 1 && !tb) { addLayer(srcs[0]); return; }
+  if (keep) promoteBase();
+  const token = ++loadToken; stop(); clearAll(); $('msg').style.display = 'none';
+  if (!keep) { sceneInfo = null; baseGroup.position.set(0, 0, 0); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); baseGroup.visible = baseLayer.visible = true; }
+  if (tb) { try { await loadTrigs(tb, token, keep); } catch (e) { console.error(e); $('progress').textContent = `Error in ${tb.name}: ${e.message}`; } return; }
+  let seqInfo = null;
   const max = +$('maxframes').value;
   if (srcs.length > max) srcs = srcs.slice(0, max);
   const single = srcs.length === 1;
@@ -445,7 +452,7 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
       if (!big || !$('lodbig').checked) {
         let buf = await src.get();
         if (!$('shcol').checked && /\.ply$/i.test(src.name)) buf = stripSH(buf);
-        if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
+        if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) { const inf = analyse(pts); if (keep) seqInfo = inf; else sceneInfo = inf; } }
         mesh = new SplatMesh({ fileBytes: buf, fileName: src.name });
         if (srcs.length > 1) await mesh.initialized;   // secuencia: hace falta el dato decodificado para el reproductor
       } else {
@@ -475,19 +482,21 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
         try { await mesh.initialized; } finally { clearInterval(timer); }
         if (token !== loadToken) { mesh.dispose?.(); preview?.dispose?.(); return; }
         if (preview) { baseGroup.remove(preview); preview.dispose?.(); }
-        if (i === 0 && !sceneInfo) sceneInfo = analyseMesh(mesh);
+        if (i === 0 && keep) seqInfo = analyseMesh(mesh); else if (i === 0 && !sceneInfo) sceneInfo = analyseMesh(mesh);
       }
       if (token !== loadToken) { mesh.dispose?.(); return; }
       // secuencia de archivos normales: los fotogramas son datos; se muestran a través del reproductor
       if (srcs.length > 1 && !mesh.packedSplats?.lodSplats && mesh.packedSplats?.packedArray) mesh.userData.seq = true;
       else { mesh.visible = false; baseGroup.add(mesh); }
       meshes.push(mesh); names.push(src.name);
-      if (i === 0) { const hadInfo = !!sceneInfo; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+      if (i === 0 && keep) { placeSeq(seqInfo || analyseMesh(mesh)); show(0); }
+      else if (i === 0) { const hadInfo = !!sceneInfo; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
         if (!preview || !hadInfo) applyOrientation(); show(0); }
       $('scrub').max = meshes.length - 1;
     } catch (e) { console.error(src.name, e); $('progress').textContent = `Error in ${src.name}: ${e.message}`; }
   }
   renderLayers();
+  if (token === loadToken && meshes.length) $('frameinfo').textContent = `${cur + 1} / ${meshes.length} · ${names[cur]}`;
   if (token === loadToken) $('progress').textContent = `${meshes.length} frame(s)` + (srcs.length >= max ? ` (limit ${max})` : '') +
     (srcs.length === 1 && (srcs[0].size || 0) >= BIG ? ` · ${fmtMB(srcs[0].size)} with level of detail` : '');
 }
@@ -649,7 +658,7 @@ function splitTrigs(buf, W) {
   const splats = man.clips.reduce((s, c) => s + (c.dynamic?.count || 0) + (c.static?.count || 0), man.static?.count || 0);
   return { inits, meta: { fps: inits[0].fps, total: inits[0].total, cap, splats } };
 }
-async function loadTrigs(src, token) {
+async function loadTrigs(src, token, keep) {
   $('progress').textContent = `Reading ${src.name} (${fmtMB(src.size || 0)})…`;
   let buf = await src.get(); if (token !== loadToken) return;
   const W = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
@@ -696,8 +705,10 @@ async function loadTrigs(src, token) {
     } else apply(null, 0);
   };
   const afterApply = k => {
-    if (dyn.first) { dyn.first = false; sceneInfo = analyseMesh(mesh) || { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
-      mesh.visible = true; applyOrientation(); }
+    if (dyn.first) { dyn.first = false;
+      if (keep) placeSeq(analyseMesh(mesh));
+      else { sceneInfo = analyseMesh(mesh) || { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) }; applyOrientation(); }
+      mesh.visible = true; }
     if (!playing) $('progress').textContent = `${k.toLocaleString('en')} splats · frame computed in ${Math.round(dyn.ms)} ms (${dyn.workers.length} threads)`;
     if (dyn.want !== dyn.shown) requestDyn(dyn.want);
   };
@@ -783,17 +794,16 @@ async function navigate(parts) {
   if (parts.length) { const up = item('⬆︎', '..', ''); up.onclick = () => navigate(parts.slice(0, -1)); L.append(up); }
   for (const d of curListing.dirs) { const it = item('📁', d.name, d.count ? `${d.count} ${d.count === 1 ? 'file' : 'files'}` : ''); it.onclick = () => navigate([...parts, d.name]); L.append(it); }
   for (const f of curListing.files) { const it = item('🔹', f.name, (f.size / 1048576).toFixed(1) + ' MB');
-    it.onclick = e => { if (e.shiftKey && !/\.trigsbin$/i.test(f.name)) { addLayer(backend.getter(parts, f.name, f.size)); return; }
-      [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
-      loadSources([backend.getter(parts, f.name, f.size)]); };
+    it.onclick = e => { [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
+      loadSources([backend.getter(parts, f.name, f.size)], e.shiftKey || undefined); };
     L.append(it); }
   $('loaddir').disabled = curListing.files.length < 1;
   $('loaddir').textContent = curListing.files.length > 1 ? `Load folder as sequence (${curListing.files.length})` : 'Load folder as sequence';
 }
-$('loaddir').onclick = () => { if (!curListing) return; const every = +$('every').value, parts = curParts;
+$('loaddir').onclick = e => { if (!curListing) return; const every = +$('every').value, parts = curParts, onTop = e.shiftKey || undefined;
   const fs = curListing.files.map(f => f.name).sort(byName).filter((_, i) => i % every === 0);
   const sizes = Object.fromEntries(curListing.files.map(f => [f.name, f.size]));
-  loadSources(fs.map(n => backend.getter(parts, n, sizes[n]))); };
+  loadSources(fs.map(n => backend.getter(parts, n, sizes[n])), onTop); };
 const fromFiles = list => { const every = +$('every').value;
   const fs = [...list].filter(f => EXT.test(f.name)).sort((a, b) => byName(a.name, b.name)).filter((_, i, arr) => arr.length === 1 || i % every === 0);
   loadSources(fs.map(f => srcFromFile(f.name, f.size, async () => f))); };
@@ -1159,17 +1169,20 @@ function lightFromCamera() {
 $('lighton').addEventListener('change', () => {
   if (!$('lighton').checked) for (const m of [...new Set(meshes), ...layers.map(L => L.mesh)]) restoreMesh(m);
   if ($('lighton').checked && !lightObj.userData.placed) { lightObj.userData.placed = true; lightFromCamera(); }
-  if ($('lighton').checked && !tc.object) gizmo('light');
+  if ($('lighton').checked && !tc.object && !selLayer) gizmo('light');
   updateMarkers(); requestRelight(true);
 });
 $('lightcam').onclick = () => { if (!$('lighton').checked) { $('lighton').checked = true; lightObj.userData.placed = true; gizmo('light'); } lightFromCamera(); };
 function gizmo(which) {
   const obj = which === 'light' ? lightObj : which === 'target' ? targetObj : bothProxy;
+  if (tc.object === obj && $(which === 'light' ? 'mvlight' : which === 'target' ? 'mvtarget' : 'mvboth').classList.contains('on')) { lightGizmoOff(); return; }   // segundo clic: apagar
+  if (selLayer) selectLayer(null);   // solo un gizmo activo: la luz o una capa
   if (which === 'both') { bothProxy.position.addVectors(lightObj.position, targetObj.position).multiplyScalar(0.5); bothLast.copy(bothProxy.position); }
   tc.attach(obj);
   for (const [id, w] of [['mvlight', 'light'], ['mvtarget', 'target'], ['mvboth', 'both']]) $(id).classList.toggle('on', w === which);
   updateMarkers();
 }
+function lightGizmoOff() { tc.detach(); for (const id of ['mvlight', 'mvtarget', 'mvboth']) $(id).classList.remove('on'); updateMarkers(); }
 $('mvlight').onclick = () => gizmo('light');
 $('mvtarget').onclick = () => gizmo('target');
 $('mvboth').onclick = () => gizmo('both');
@@ -1189,8 +1202,10 @@ ltc.addEventListener('dragging-changed', e => { controls.enabled = !e.value; if 
 ltc.addEventListener('objectChange', () => { if (ltc.mode === 'scale') { const g = ltc.object, v = g.scale; const k = (v.x + v.y + v.z) / 3; v.set(k, k, k); } requestRelight(); });
 function setLayerMode(m) { ltc.setMode(m); for (const [id, x] of [['lmove', 'translate'], ['lrot', 'rotate'], ['lscale', 'scale']]) $(id).classList.toggle('on', x === m); }
 $('lmove').onclick = () => setLayerMode('translate'); $('lrot').onclick = () => setLayerMode('rotate'); $('lscale').onclick = () => setLayerMode('scale');
-const baseLayer = { isBase: true, group: baseGroup, visible: true, get name() { return 'Base · ' + ((names[0] || 'scene').split(' · ')[0]); } };
+const baseLayer = { isBase: true, group: baseGroup, visible: true,
+  get name() { return (dyn || meshes.length > 1 ? 'Sequence · ' : 'Base · ') + ((names[0] || 'scene').split(' · ')[0]); } };
 function selectLayer(L) {
+  if (L && tc.object) lightGizmoOff();   // solo un gizmo activo: una capa o la luz
   selLayer = L; if (L && L.visible) ltc.attach(L.group); else ltc.detach();
   ltc.getHelper().visible = !!(L && L.visible) && !gizmosHidden; ltc.enabled = !gizmosHidden;
   renderLayers();
@@ -1206,25 +1221,49 @@ function renderLayers() {
   for (const L of [baseLayer, ...layers]) {
     if (L.isBase && !meshes.length) continue;
     const d = document.createElement('div'); d.className = 'ly' + (L === selLayer ? ' sel' : '');
-    const n = document.createElement('span'); n.className = 'n'; n.textContent = L.name; n.title = 'Select to move it';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = L.name; n.title = 'Put the gizmo on this layer';
     n.onclick = () => selectLayer(L === selLayer ? null : L);
+    const gz = document.createElement('button'); gz.textContent = '✥'; gz.title = 'Gizmo on this layer (click again to turn it off)';
+    gz.classList.toggle('on', L === selLayer); gz.onclick = n.onclick;
     const eye = document.createElement('button'); eye.textContent = L.visible ? '👁' : '—'; eye.title = 'Show / hide';
     eye.onclick = () => { L.visible = !L.visible; L.group.visible = L.visible; if (L === selLayer) selectLayer(L); else renderLayers(); requestRelight(true); };
     const rs = document.createElement('button'); rs.textContent = '⟲'; rs.title = 'Reset its placement';
-    rs.onclick = () => { if (L.isBase) { baseGroup.position.set(0, 0, 0); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); } else placeLayer(L); requestRelight(true); };
+    rs.onclick = () => { if (L.isBase) { baseGroup.position.copy(baseGroup.userData.home || new THREE.Vector3()); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); } else placeLayer(L); requestRelight(true); };
     const del = document.createElement('button'); del.textContent = '✕'; del.title = 'Remove';
     del.onclick = () => { if (selLayer === L) selectLayer(null); holder.remove(L.group); L.mesh.dispose?.(); layers.splice(layers.indexOf(L), 1); renderLayers(); };
-    if (L.isBase) d.append(n, eye, rs); else d.append(n, eye, rs, del); box.append(d);
+    if (L.isBase) d.append(n, gz, eye, rs); else d.append(n, gz, eye, rs, del); box.append(d);
   }
   if (!layers.length && !meshes.length) box.innerHTML = '<div class="info">No layers yet.</div>';
 }
 // coloca la capa centrada en la escena base, con los ejes del propio archivo (misma convención que la base; se ajusta con el gizmo)
 function placeLayer(L) {
+  if (L.home) { L.group.position.copy(L.home.p); L.group.quaternion.copy(L.home.q); L.group.scale.copy(L.home.s); return; }
   const baseC = sceneInfo ? sceneInfo.center : new THREE.Vector3();
   L.mesh.position.copy(L.info.center).negate();
   L.group.position.copy(baseC);
   L.group.quaternion.identity();
   L.group.scale.setScalar(1);
+}
+// la escena base actual (un archivo estático) pasa a ser una capa más, sin moverse, para cargar una secuencia encima
+function promoteBase() {
+  if (!meshes.length || dyn || player || meshes.length > 1) return false;   // una secuencia base se sustituye
+  const mesh = meshes[0], group = new THREE.Group();
+  group.position.copy(baseGroup.position); group.quaternion.copy(baseGroup.quaternion); group.scale.copy(baseGroup.scale);
+  holder.add(group); baseGroup.remove(mesh); group.add(mesh); mesh.visible = true; group.visible = baseLayer.visible;
+  const L = { name: names[0], group, mesh, visible: baseLayer.visible, info: { center: new THREE.Vector3(), radius: sceneInfo?.radius || 1, upAuto: new THREE.Vector3(0, 1, 0) },
+    home: { p: group.position.clone(), q: group.quaternion.clone(), s: group.scale.clone() } };
+  layers.unshift(L);
+  meshes = []; names = [];
+  baseGroup.position.set(0, 0, 0); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); baseGroup.visible = true; baseLayer.visible = true;
+  if (selLayer === baseLayer) selectLayer(null);
+  return true;
+}
+// coloca la secuencia nueva centrada en la escena que ya había (sin mover la cámara)
+function placeSeq(info) {
+  const c = info?.center || new THREE.Vector3();
+  baseGroup.userData.home = (sceneInfo?.center || new THREE.Vector3()).clone().sub(c);
+  baseGroup.position.copy(baseGroup.userData.home); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1);
+  renderLayers(); selectLayer(baseLayer);
 }
 async function addLayer(src) {
   $('layerbox').open = true;
@@ -1244,7 +1283,7 @@ async function addLayer(src) {
 $('addlayer').onchange = e => { const f = e.target.files?.[0]; if (f) addLayer(srcFromFile(f.name, f.size, async () => f)); e.target.value = ''; };
 renderLayers();
 
-if (new URLSearchParams(location.search).has('debug')) window.__dbg = { spark, get player() { return player; }, camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
+if (new URLSearchParams(location.search).has('debug')) window.__dbg = { spark, tc, loadSources, get player() { return player; }, camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
 let prevT = performance.now();
 frameCamera();
 applyLens();
