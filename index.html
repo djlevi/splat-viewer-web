@@ -128,7 +128,7 @@
       Click a file to view it; in a folder of frames press “Load folder as sequence”.</span></div></div>
     <div id="help">
       <b>Mouse / trackpad</b><br>Left: orbit · Right: look around · Middle, Shift+left or two fingers: pan · Wheel/pinch: zoom to cursor · Double-click: orbit that point<br><br>
-      <b>Move (game style)</b><br>W A S D or arrows: forward / strafe towards where you look · Q / E: down / up · Shift: fast<br><br>
+      <b>Move (game style)</b><br>W A S D or arrows: forward / strafe relative to the current view · Q / E: down / up relative to the view · Shift: fast<br><br>
       <b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
     </div>
   </div>
@@ -255,13 +255,27 @@ function applyRotation() {
   const q = new THREE.Quaternion().setFromUnitVectors(upVector().normalize(), new THREE.Vector3(0, 1, 0));
   const d = THREE.MathUtils.degToRad;
   const free = new THREE.Quaternion().setFromEuler(new THREE.Euler(d(+$('rx').value), d(+$('ry').value), d(+$('rz').value), 'YXZ'));
-  world.quaternion.copy(free.multiply(q));
+  world.quaternion.copy(free.clone().multiply(q));
+  setOrbitUp(new THREE.Vector3(0, 1, 0).applyQuaternion(free));   // vertical de la geometría reorientada
+}
+// la órbita (horizontal/vertical) y el "arriba" de la cámara siguen al eje vertical de la escena
+function setOrbitUp(up) {
+  up.normalize();
+  if (camera.up.distanceTo(up) < 1e-6) return;
+  camera.up.copy(up);
+  controls._quat.setFromUnitVectors(camera.up, new THREE.Vector3(0, 1, 0));
+  controls._quatInverse.copy(controls._quat).invert();
+  camera.lookAt(controls.target); controls.update();
 }
 function frameCamera() {
   const r = sceneInfo ? sceneInfo.radius : 1;
   controls.target.set(0, 0, 0);
   const d = r / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.9;
-  camera.position.set(0, d * 0.45, d);
+  const up = camera.up.clone().normalize();
+  const h = new THREE.Vector3(0, 0, 1).addScaledVector(up, -up.z); if (h.lengthSq() < 1e-6) h.set(1, 0, 0).addScaledVector(up, -up.x);
+  h.normalize();
+  camera.position.copy(h.multiplyScalar(d)).addScaledVector(up, d * 0.45);
+  camera.lookAt(0, 0, 0);
   camera.near = r / 500; camera.far = r * 200; camera.updateProjectionMatrix();
   controls.update();
   if (document.getElementById('focusfollow')?.checked) { focusM = null; applyLens(); }
@@ -557,11 +571,14 @@ renderer.domElement.addEventListener('pointermove', e => {
   if (!looking) return;
   const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
   const dist = camera.position.distanceTo(controls.target) || 1;
-  const eu = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
-  eu.y -= dx * 0.004; eu.x = Math.max(-1.55, Math.min(1.55, eu.x - dy * 0.004));
-  camera.quaternion.setFromEuler(eu);
-  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const up = camera.up.clone().normalize();
+  let fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
+  fwd.applyAxisAngle(up, -dx * 0.004);                                // girar a izq./dcha. sobre la vertical de la escena
+  const pitched = fwd.clone().applyAxisAngle(right, -dy * 0.004);      // mirar arriba/abajo sobre el eje lateral de la cámara
+  if (Math.abs(pitched.dot(up)) < 0.995) fwd = pitched;               // sin pasar por los polos
   controls.target.copy(camera.position).addScaledVector(fwd, dist);
+  camera.lookAt(controls.target);
 });
 function orbitCenter() {  // vuelve a orbitar alrededor del centro de la escena sin mover la cámara
   controls.target.set(0, 0, 0); controls.update();
@@ -590,12 +607,14 @@ let fast = false; addEventListener('keydown', e => fast = e.shiftKey); addEventL
 function fly(dt) {
   if (!keys.size) return;
   const r = sceneInfo ? sceneInfo.radius : 1, sp = r * (fast ? 1.6 : 0.5) * dt;
-  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);           // hacia donde miras (incluye inclinación)
-  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  // todo relativo a la vista actual: adelante = hacia donde miras, lateral y arriba = ejes de la cámara
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  const upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const mv = new THREE.Vector3();
   if (keys.has('f')) mv.add(fwd); if (keys.has('b')) mv.sub(fwd);
   if (keys.has('r')) mv.add(right); if (keys.has('l')) mv.sub(right);
-  if (keys.has('u')) mv.y += 1; if (keys.has('d')) mv.y -= 1;
+  if (keys.has('u')) mv.add(upv); if (keys.has('d')) mv.sub(upv);
   if (mv.lengthSq()) { mv.normalize().multiplyScalar(sp); camera.position.add(mv); controls.target.add(mv); }
 }
 // =====================================================================
@@ -778,7 +797,7 @@ function updateMarkers() {
 }
 function lightFromCamera() {
   const off = new THREE.Vector3().subVectors(camera.position, controls.target);
-  const up = new THREE.Vector3(0, 1, 0).multiplyScalar(off.length() * 0.35);
+  const up = camera.up.clone().normalize().multiplyScalar(off.length() * 0.35);
   lightObj.position.copy(controls.target).add(off.multiplyScalar(0.8)).add(up);
   targetObj.position.copy(controls.target);
   if (tc.object === bothProxy) { bothProxy.position.addVectors(lightObj.position, targetObj.position).multiplyScalar(0.5); bothLast.copy(bothProxy.position); }
@@ -814,6 +833,7 @@ function relightTick(now) {
   relight(meshes[cur]);
 }
 
+if (new URLSearchParams(location.search).has('debug')) window.__dbg = { camera, controls, world, keys };
 let prevT = performance.now();
 frameCamera();
 applyLens();

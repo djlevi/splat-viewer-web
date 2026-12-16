@@ -14,7 +14,8 @@ Runs entirely in the browser: files are read on the device and never uploaded. R
 ## Controls
 - **Transport:** play/pause, step, first/last, scrubber, FPS, loop, ping-pong.
 - **Mouse / trackpad:** left-drag orbit · right-drag look around · middle-drag, Shift+drag or two fingers pan · wheel/pinch zoom to cursor · double-click orbit that point.
-- **Game-style movement:** W A S D or arrow keys move towards where you look · Q / E down / up · Shift faster.
+- **Game-style movement:** relative to the current view — W/S forward/back where you look, A/D strafe, Q/E down/up along the camera's own axes · Shift faster.
+- **Orbit follows the scene orientation:** after re-orienting the geometry (Up axis or free rotation), horizontal orbit turns around the scene's vertical and vertical orbit tilts towards it.
 - **Keyboard:** C orbit scene centre · F frame · Space play/pause · `,` `.` step (Shift: ±10) · Home/End · L loop.
 - **Orientation:** automatic up axis (standing subjects use their long axis, flat scenes the dominant plane) and robust auto-framing; override with the *Up* selector and free X/Y/Z rotation sliders.
 
