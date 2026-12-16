@@ -283,15 +283,17 @@ function frameCamera() {
 
 // ---------- fotogramas ----------
 let meshes = [], names = [], cur = 0, playing = false, dir = 1, acc = 0, lastT = 0, loadToken = 0;
-let onFrameShown = null;
-const lightCache = new Map();   // mesh -> {N, c, n, r, base}  (máx. 3 en memoria)
+let beforeShow = null;
+const lightCache = new Map();   // mesh -> {N, c, n, r} geometría para iluminar (máx. 4 en memoria)
+const baseStore = new WeakMap(); // mesh -> color original empaquetado (siempre, 4 B/splat)
+const litVer = new WeakMap();    // mesh -> versión de luz con la que está iluminado (-1 = original)
 function clearAll() { for (const m of meshes) { holder.remove(m); m.dispose?.(); } meshes = []; names = []; lightCache.clear(); }
 function show(i) {
   if (!meshes.length) return;
   i = Math.max(0, Math.min(meshes.length - 1, i));
-  if (meshes[cur]) meshes[cur].visible = false;
+  beforeShow?.(meshes[i]);   // con foco: iluminar antes de mostrar, para que nunca aparezca sin luz
+  if (meshes[cur] && cur !== i) meshes[cur].visible = false;
   cur = i; meshes[cur].visible = true;
-  onFrameShown?.(meshes[cur]);
   $('scrub').value = cur;
   $('frameinfo').textContent = `${cur + 1} / ${meshes.length} · ${names[cur]}`;
 }
@@ -695,8 +697,9 @@ function getCache(mesh) {
   if (lightCache.has(mesh)) return lightCache.get(mesh);
   const ps = mesh.packedSplats; if (!ps || !ps.packedArray) return null;
   const N = ps.numSplats, arr = ps.packedArray;
-  const c = new Float32Array(N * 3), n = new Float32Array(N * 3), r = new Float32Array(N), base = new Uint32Array(N);
-  for (let i = 0; i < N; i++) base[i] = arr[i * 4];
+  const c = new Float32Array(N * 3), n = new Float32Array(N * 3), r = new Float32Array(N);
+  let base = baseStore.get(mesh);
+  if (!base) { base = new Uint32Array(N); for (let i = 0; i < N; i++) base[i] = arr[i * 4]; baseStore.set(mesh, base); }
   ps.forEachSplat((i, ce, sc, q) => {
     c[i * 3] = ce.x; c[i * 3 + 1] = ce.y; c[i * 3 + 2] = ce.z;
     const a = sc.x <= sc.y ? (sc.x <= sc.z ? 0 : 2) : (sc.y <= sc.z ? 1 : 2);
@@ -710,19 +713,20 @@ function getCache(mesh) {
   });
   const e = { N, c, n, r, base, enc: ps.splatEncoding || {}, version: -1 };
   lightCache.set(mesh, e);
-  if (lightCache.size > 3) { const [k, v] = lightCache.entries().next().value; restoreMesh(k, v); lightCache.delete(k); }
+  if (lightCache.size > 4) { const k = lightCache.keys().next().value; lightCache.delete(k); }   // el color original sigue en baseStore
   return e;
 }
-function restoreMesh(mesh, e) {
-  const arr = mesh.packedSplats?.packedArray; if (!arr) return;
-  for (let i = 0; i < e.N; i++) arr[i * 4] = e.base[i];
-  mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.(); e.version = -1;
+function restoreMesh(mesh) {
+  const arr = mesh.packedSplats?.packedArray, base = baseStore.get(mesh); if (!arr || !base) return;
+  if ((litVer.get(mesh) ?? -1) === -1) return;
+  for (let i = 0; i < base.length; i++) arr[i * 4] = base[i];
+  mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.(); litVer.set(mesh, -1);
 }
 const SM = 512, shadowMap = new Float32Array(SM * SM);
 function relight(mesh) {
   const e = getCache(mesh); if (!e) return;
-  const arr = mesh.packedSplats.packedArray, { N, c, n, r, base } = e;
-  if (!$('lighton').checked) { if (e.version !== -1) restoreMesh(mesh, e); return; }
+  const arr = mesh.packedSplats.packedArray, { N, c, n, r } = e, base = baseStore.get(mesh);
+  if (!$('lighton').checked) { restoreMesh(mesh); return; }
   const t0 = performance.now();
   mesh.updateMatrixWorld(true);
   const inv = mesh.matrixWorld.clone().invert();
@@ -782,7 +786,7 @@ function relight(mesh) {
     arr[i * 4] = (ch(w0 & 255, fr) | ch(w0 >>> 8 & 255, fg) << 8 | ch(w0 >>> 16 & 255, fb) << 16 | (w0 & 0xff000000)) >>> 0;
   }
   mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.();
-  e.version = lightVersion;
+  litVer.set(mesh, lightVersion);
   $('lightinfo').textContent = `${N.toLocaleString('en')} splats lit in ${Math.round(performance.now() - t0)} ms`;
 }
 function requestRelight(force) { lightVersion++; relightDirty = true; if (force) relightForce = true; }
@@ -804,7 +808,7 @@ function lightFromCamera() {
   updateMarkers(); requestRelight(true);
 }
 $('lighton').addEventListener('change', () => {
-  if (!$('lighton').checked) for (const [m, e] of lightCache) restoreMesh(m, e);
+  if (!$('lighton').checked) for (const m of meshes) restoreMesh(m);
   if ($('lighton').checked && !lightObj.userData.placed) { lightObj.userData.placed = true; lightFromCamera(); }
   if ($('lighton').checked && !tc.object) gizmo('light');
   updateMarkers(); requestRelight(true);
@@ -825,15 +829,27 @@ $('lmarkers').addEventListener('change', updateMarkers);
 function showVals() { $('lintv').textContent = (+$('lint').value / 100).toFixed(1); $('lambv').textContent = $('lamb').value + '%';
   $('lconev').textContent = $('lcone').value + '°'; $('lsoftv').textContent = $('lsoft').value + '%'; }
 showVals();
-onFrameShown = mesh => { if ($('lighton').checked) { const e = lightCache.get(mesh); if (!e || e.version !== lightVersion) relightDirty = true; } };
+beforeShow = mesh => { if ($('lighton').checked && litVer.get(mesh) !== lightVersion) relight(mesh); };
 function relightTick(now) {
-  if (!relightDirty || !meshes[cur]) return;
-  if (!relightForce && now - lastRelight < 120) return;
-  relightDirty = false; relightForce = false; lastRelight = now;
-  relight(meshes[cur]);
+  if (relightDirty && meshes[cur] && (relightForce || now - lastRelight >= 120)) {
+    relightDirty = false; relightForce = false; lastRelight = now;
+    relight(meshes[cur]);
+    return;
+  }
+  // pre-iluminar en segundo plano el resto de fotogramas con la luz actual (sin arrastrar el manipulador)
+  if (!$('lighton').checked || meshes.length < 2 || tc.dragging || relightDirty) return;
+  for (let k = 1; k < meshes.length; k++) {
+    const m = meshes[(cur + dir * k + meshes.length * 2) % meshes.length];
+    if (litVer.get(m) !== lightVersion) {
+      relight(m);
+      const done = meshes.filter(x => litVer.get(x) === lightVersion).length;
+      $('progress').textContent = done < meshes.length ? `Lighting frames ${done}/${meshes.length}…` : `${meshes.length} frames lit`;
+      return;
+    }
+  }
 }
 
-if (new URLSearchParams(location.search).has('debug')) window.__dbg = { camera, controls, world, keys };
+if (new URLSearchParams(location.search).has('debug')) window.__dbg = { camera, controls, world, keys, litVer, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
 let prevT = performance.now();
 frameCamera();
 applyLens();
