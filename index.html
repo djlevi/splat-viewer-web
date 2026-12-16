@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Splat Viewer</title>
 <meta name="theme-color" content="#111317">
-<meta name="description" content="Gaussian Splat viewer (PLY, SPZ, SPLAT, KSPLAT, SOG) and 4D frame sequences in the browser.">
+<meta name="description" content="Gaussian Splat viewer (PLY, SPZ, SPLAT, KSPLAT, SOG, RAD) and 4D frame sequences in the browser.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -71,10 +71,12 @@
     <div id="sideactions">
       <label class="muted">Load 1 of every <select id="every"><option selected>1</option><option>2</option><option>4</option><option>8</option></select> frames</label>
       <label class="muted">Max <select id="maxframes"><option>32</option><option>64</option><option selected>130</option><option>260</option><option value="100000">all</option></select> frames in memory</label>
+      <label class="muted" title="Files over 256 MB: quick preview first, then full detail streamed with level of detail (LoD)"><input type="checkbox" id="lodbig" checked> Progressive + LoD for big files</label>
+      <label class="muted">Detail <select id="lodscale"><option value="0.5">low</option><option value="1" selected>normal</option><option value="2">high</option><option value="3">ultra</option></select></label>
       <button id="loaddir" class="primary" disabled>Load folder as sequence</button>
       <button id="pickdir">Open folder…</button>
       <input id="dirinput" type="file" webkitdirectory multiple>
-      <label class="btn" style="text-align:center">Open files…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog" multiple></label>
+      <label class="btn" style="text-align:center">Open files…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.rad" multiple></label>
     </div>
   </aside>
 
@@ -170,6 +172,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111317);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
 const spark = new SparkRenderer({ renderer }); scene.add(spark);
 const controls = new OrbitControls(camera, renderer.domElement);
+$('lodscale').addEventListener('change', () => { spark.lodSplatScale = +$('lodscale').value; });
 controls.enableDamping = true; controls.screenSpacePanning = true;
 const world = new THREE.Group(); scene.add(world);       // orientación (eje arriba) + giro
 const holder = new THREE.Group(); world.add(holder);       // recentrado
@@ -278,31 +281,132 @@ function show(i) {
   $('scrub').value = cur;
   $('frameinfo').textContent = `${cur + 1} / ${meshes.length} · ${names[cur]}`;
 }
-async function loadSources(srcs) { // [{name, get:()=>Promise<ArrayBuffer>}]
+// ---------- carga: normal, o progresiva con vista previa + LoD para archivos grandes ----------
+const BIG = new URLSearchParams(location.search).has('lod') ? 0 : 256 * 1024 * 1024;   // a partir de aquí: vista previa + LoD (?lod fuerza el modo)
+const srcFromFile = (name, size, fileP) => ({ name, size, get: async () => (await fileP()).arrayBuffer(), openStream: async () => (await fileP()).stream() });
+const srcFromUrl = (name, size, url) => ({ name, size, url, get: () => fetch(url).then(r => r.arrayBuffer()), openStream: async () => (await fetch(url)).body });
+const fmtMB = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(0) + ' MB';
+
+// Vista previa: recorre el PLY en streaming y se queda con 1 de cada k splats (repartidos por toda la escena),
+// engordando un poco su escala para tapar huecos. Devuelve un PLY pequeño (ArrayBuffer) o null.
+async function buildPreview(src, targetN, token) {
+  const reader = (await src.openStream()).getReader();
+  let head = new Uint8Array(0), hdrLen = -1, props = [], N = 0, stride = 0, k = 1, out = null, outN = 0, v = 0, carry = new Uint8Array(0), read = 0;
+  const TYPES = { char: 1, uchar: 1, int8: 1, uint8: 1, short: 2, ushort: 2, int16: 2, uint16: 2, int: 4, uint: 4, int32: 4, uint32: 4, float: 4, float32: 4, double: 8, float64: 8 };
+  let headerText = '';
+  while (true) {
+    if (token !== loadToken) { reader.cancel(); return null; }
+    const { value, done } = await reader.read(); if (done) break;
+    read += value.length;
+    let chunk = value;
+    if (hdrLen < 0) {
+      const merged = new Uint8Array(head.length + chunk.length); merged.set(head); merged.set(chunk, head.length); head = merged;
+      const txt = new TextDecoder().decode(head.subarray(0, Math.min(head.length, 65536)));
+      const e = txt.indexOf('end_header'); if (e < 0) { if (head.length > 65536) { reader.cancel(); return null; } continue; }
+      let j = e + 10; if (txt[j] === '\r') j++; hdrLen = j + 1;
+      headerText = txt.slice(0, e);
+      if (!/binary_little_endian/.test(headerText)) { reader.cancel(); return null; }
+      let inV = false;
+      for (const l of headerText.split(/\r?\n/)) { const t = l.trim().split(/\s+/);
+        if (t[0] === 'element') { inV = t[1] === 'vertex'; if (inV) N = +t[2]; else if (+t[2] > 0 && N) { /* otros elementos tras los vértices: se ignoran */ } }
+        else if (t[0] === 'property' && inV) { if (t[1] === 'list' || !TYPES[t[1]]) { reader.cancel(); return null; } props.push({ name: t[2], type: t[1], off: stride }); stride += TYPES[t[1]]; } }
+      k = Math.max(1, Math.floor(N / targetN)); out = new Uint8Array(Math.ceil(N / k) * stride);
+      chunk = head.subarray(hdrLen);
+    }
+    // concatenar con el resto del bloque anterior y copiar los vértices muestreados
+    let buf = chunk;
+    if (carry.length) { buf = new Uint8Array(carry.length + chunk.length); buf.set(carry); buf.set(chunk, carry.length); }
+    const nWhole = Math.floor(buf.length / stride);
+    for (let i = 0; i < nWhole && v < N; i++, v++) if (v % k === 0) { out.set(buf.subarray(i * stride, (i + 1) * stride), outN * stride); outN++; }
+    carry = buf.slice(nWhole * stride);
+    if (v >= N) { reader.cancel(); break; }
+    if ((v & 0xFFFFF) < nWhole) $('progress').textContent = `Preview… ${Math.round(100 * v / N)}% (${fmtMB(read)} / ${fmtMB(src.size)})`;
+  }
+  if (!outN) return null;
+  // engordar escalas (log) para compensar la menor densidad
+  const grow = Math.log(Math.min(2.5, Math.pow(k, 1 / 3)));
+  const dv = new DataView(out.buffer, 0, outN * stride);
+  for (const nm of ['scale_0', 'scale_1', 'scale_2']) { const p = props.find(q => q.name === nm); if (!p || p.type !== 'float') continue;
+    for (let i = 0; i < outN; i++) { const o = i * stride + p.off; dv.setFloat32(o, dv.getFloat32(o, true) + grow, true); } }
+  const hdr = headerText.replace(/element vertex \d+/, `element vertex ${outN}`)
+    .split(/\r?\n/).filter((l, idx, arr) => { return true; }).join('\n') + 'end_header\n';
+  // quitar elementos que no sean 'vertex' de la cabecera (p. ej. caras) para que el PLY sea válido
+  const lines = hdr.split('\n'); const keep = []; let skip = false;
+  for (const l of lines) { const t = l.trim().split(/\s+/); if (t[0] === 'element') skip = t[1] !== 'vertex'; if (!skip || t[0] === 'end_header') keep.push(l); }
+  const hb = new TextEncoder().encode(keep.join('\n').replace(/\n*end_header\n*$/, '\nend_header\n'));
+  const res = new Uint8Array(hb.length + outN * stride); res.set(hb); res.set(out.subarray(0, outN * stride), hb.length);
+  return { buf: res.buffer, k, N };
+}
+
+// centro/eje "arriba" a partir de los splats ya empaquetados (sirve también para mallas LoD)
+function analyseMesh(mesh) {
+  const arr = mesh.packedSplats?.packedArray, n = mesh.packedSplats?.numSplats; if (!arr || !n) return null;
+  const step = Math.max(1, Math.floor(n / 60000)), pts = [];
+  const h2f = h => { const s = h >> 15 & 1, e = h >> 10 & 31, f = h & 1023;
+    return (s ? -1 : 1) * (e === 0 ? f / 1024 * 6.103515625e-5 : e === 31 ? (f ? NaN : Infinity) : Math.pow(2, e - 15) * (1 + f / 1024)); };
+  for (let i = 0; i < n; i += step) { const w0 = arr[i * 4], w1 = arr[i * 4 + 1], w2 = arr[i * 4 + 2];
+    if ((w0 >>> 24) / 255 < 0.35) continue; pts.push([h2f(w1 & 65535), h2f(w1 >>> 16), h2f(w2 & 65535)]); }
+  return pts.length > 50 ? analyse(pts) : null;
+}
+
+async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
   const token = ++loadToken; stop(); clearAll(); sceneInfo = null; $('msg').style.display = 'none';
   const max = +$('maxframes').value;
   if (srcs.length > max) srcs = srcs.slice(0, max);
+  const single = srcs.length === 1;
   for (let i = 0; i < srcs.length; i++) {
     if (token !== loadToken) return;
-    $('progress').textContent = `Loading ${i + 1}/${srcs.length}…`;
+    const src = srcs[i], isRad = /\.rad$/i.test(src.name), big = (src.size || 0) >= BIG || isRad;
+    $('progress').textContent = srcs.length > 1 ? `Loading ${i + 1}/${srcs.length}…` : `Loading ${src.name}${src.size ? ' (' + fmtMB(src.size) + ')' : ''}…`;
     try {
-      const buf = await srcs[i].get();
-      if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
-      const mesh = new SplatMesh({ fileBytes: buf, fileName: srcs[i].name });
-      await mesh.initialized;
+      let mesh, preview = null;
+      if (!big || !$('lodbig').checked) {
+        const buf = await src.get();
+        if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
+        mesh = new SplatMesh({ fileBytes: buf, fileName: src.name });
+      } else {
+        // 1) vista previa rápida (solo PLY y archivo único)
+        if (single && /\.ply$/i.test(src.name)) {
+          const t0 = performance.now();
+          const pv = await buildPreview(src, 400000, token);
+          if (token !== loadToken) return;
+          if (pv) {
+            const pts = readXYZO(pv.buf); if (pts && pts.length > 50) sceneInfo = analyse(pts);
+            preview = new SplatMesh({ fileBytes: pv.buf, fileName: 'preview.ply' }); await preview.initialized;
+            if (token !== loadToken) { preview.dispose?.(); return; }
+            holder.add(preview); preview.visible = true; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+            applyOrientation(); $('msg').style.display = 'none';
+            $('progress').textContent = `Preview: ${Math.round(pv.N / pv.k).toLocaleString('en')} of ${pv.N.toLocaleString('en')} splats (${((performance.now() - t0) / 1000).toFixed(1)} s) · loading full detail…`;
+          }
+        }
+        // 2) carga completa en streaming con LoD (o .rad progresivo)
+        const onProgress = e => { if (token !== loadToken) return; const l = e?.loaded ?? e?.bytes ?? 0, t = e?.total ?? src.size;
+          if (l && t) $('progress').textContent = `${preview ? 'Preview shown · ' : ''}Loading full detail… ${Math.round(100 * l / t)}%`; };
+        const opts = { fileName: src.name, onProgress };
+        if (isRad) Object.assign(opts, src.url ? { url: src.url, paged: true } : { fileBytes: await src.get() });
+        else Object.assign(opts, src.url ? { url: src.url } : { stream: await src.openStream(), streamLength: src.size }, { lod: true });
+        mesh = new SplatMesh(opts);
+        const t1 = performance.now();
+        const timer = setInterval(() => { if (token === loadToken && !mesh.isInitialized) $('progress').textContent = `${preview ? 'Preview shown · ' : ''}Building level of detail… ${((performance.now() - t1) / 1000).toFixed(0)} s`; }, 1000);
+        try { await mesh.initialized; } finally { clearInterval(timer); }
+        if (token !== loadToken) { mesh.dispose?.(); preview?.dispose?.(); return; }
+        if (preview) { holder.remove(preview); preview.dispose?.(); }
+        if (i === 0 && !sceneInfo) sceneInfo = analyseMesh(mesh);
+      }
       if (token !== loadToken) { mesh.dispose?.(); return; }
-      mesh.visible = false; holder.add(mesh); meshes.push(mesh); names.push(srcs[i].name);
-      if (i === 0) { if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
-        applyOrientation(); show(0); }
+      mesh.visible = false; holder.add(mesh); meshes.push(mesh); names.push(src.name);
+      if (i === 0) { const hadInfo = !!sceneInfo; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+        if (!preview || !hadInfo) applyOrientation(); show(0); }
       $('scrub').max = meshes.length - 1;
-    } catch (e) { console.error(srcs[i].name, e); $('progress').textContent = `Error in ${srcs[i].name}: ${e.message}`; }
+    } catch (e) { console.error(src.name, e); $('progress').textContent = `Error in ${src.name}: ${e.message}`; }
   }
-  if (token === loadToken) $('progress').textContent = `${meshes.length} frame(s)` + (srcs.length >= max ? ` (limit ${max})` : '');
+  if (token === loadToken) $('progress').textContent = `${meshes.length} frame(s)` + (srcs.length >= max ? ` (limit ${max})` : '') +
+    (srcs.length === 1 && (srcs[0].size || 0) >= BIG ? ` · ${fmtMB(srcs[0].size)} with level of detail` : '');
 }
 
 // ---------- navegador de carpetas ----------
 // Dos orígenes: servidor local (servidor_visor.py) o carpeta elegida en el navegador (File System Access, Chrome/Edge).
-const EXT = /\.(ply|spz|splat|ksplat|sog)$/i;
+const EXT = /\.(ply|spz|splat|ksplat|sog|rad)$/i;
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const serverBackend = {
   rootName: 'servidor',
@@ -311,7 +415,7 @@ const serverBackend = {
     const j = await r.json(); this.rootName = j.root.split('/').pop() || '/';
     return { dirs: j.dirs.map(d => ({ name: d.name, count: d.plys })), files: j.plys };
   },
-  getter(parts, name) { const url = '/files/' + [...parts, name].map(encodeURIComponent).join('/'); return () => fetch(url).then(r => r.arrayBuffer()); },
+  getter(parts, name, size) { return srcFromUrl(name, size, '/files/' + [...parts, name].map(encodeURIComponent).join('/')); },
 };
 function fsBackend(rootHandle) {
   const resolve = async parts => { let h = rootHandle; for (const p of parts) h = await h.getDirectoryHandle(p); return h; };
@@ -327,7 +431,7 @@ function fsBackend(rootHandle) {
       dirs.sort((a, b) => byName(a.name, b.name)); files.sort((a, b) => byName(a.name, b.name));
       return { dirs, files };
     },
-    getter(parts, name) { return async () => (await (await (await resolve(parts)).getFileHandle(name)).getFile()).arrayBuffer(); },
+    getter(parts, name, size) { return srcFromFile(name, size, async () => (await (await resolve(parts)).getFileHandle(name)).getFile()); },
   };
 }
 function memBackend(fileList) {  // carpeta elegida con <input webkitdirectory> (Safari, Firefox, Chrome)
@@ -349,7 +453,7 @@ function memBackend(fileList) {  // carpeta elegida con <input webkitdirectory> 
     async list(parts) { const n = find(parts);
       return { dirs: [...n.dirs].map(([name, c]) => ({ name, count: c.files.size })).sort((a, b) => byName(a.name, b.name)),
                files: [...n.files].map(([name, f]) => ({ name, size: f.size })).sort((a, b) => byName(a.name, b.name)) }; },
-    getter(parts, name) { const f = find(parts).files.get(name); return () => f.arrayBuffer(); },
+    getter(parts, name) { const f = find(parts).files.get(name); return srcFromFile(name, f.size, async () => f); },
   };
 }
 let backend = null, curParts = [], curListing = null;
@@ -367,17 +471,18 @@ async function navigate(parts) {
   for (const d of curListing.dirs) { const it = item('📁', d.name, d.count ? `${d.count} ${d.count === 1 ? 'file' : 'files'}` : ''); it.onclick = () => navigate([...parts, d.name]); L.append(it); }
   for (const f of curListing.files) { const it = item('🔹', f.name, (f.size / 1048576).toFixed(1) + ' MB');
     it.onclick = () => { [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
-      loadSources([{ name: f.name, get: backend.getter(parts, f.name) }]); };
+      loadSources([backend.getter(parts, f.name, f.size)]); };
     L.append(it); }
   $('loaddir').disabled = curListing.files.length < 1;
   $('loaddir').textContent = curListing.files.length > 1 ? `Load folder as sequence (${curListing.files.length})` : 'Load folder as sequence';
 }
 $('loaddir').onclick = () => { if (!curListing) return; const every = +$('every').value, parts = curParts;
   const fs = curListing.files.map(f => f.name).sort(byName).filter((_, i) => i % every === 0);
-  loadSources(fs.map(n => ({ name: n, get: backend.getter(parts, n) }))); };
+  const sizes = Object.fromEntries(curListing.files.map(f => [f.name, f.size]));
+  loadSources(fs.map(n => backend.getter(parts, n, sizes[n]))); };
 const fromFiles = list => { const every = +$('every').value;
   const fs = [...list].filter(f => EXT.test(f.name)).sort((a, b) => byName(a.name, b.name)).filter((_, i, arr) => arr.length === 1 || i % every === 0);
-  loadSources(fs.map(f => ({ name: f.name, get: () => f.arrayBuffer() }))); };
+  loadSources(fs.map(f => srcFromFile(f.name, f.size, async () => f))); };
 $('files').onchange = e => fromFiles(e.target.files);
 view.addEventListener('dragover', e => e.preventDefault());
 view.addEventListener('drop', e => { e.preventDefault(); fromFiles(e.dataTransfer.files); });
@@ -398,7 +503,8 @@ if (SERVER && location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
   // ?src=ruta/relativa.ply carga un archivo directamente (útil para enlaces y pruebas)
   const src = new URLSearchParams(location.search).get('src');
   if (src) { const parts = src.split('/').filter(Boolean), name = parts.pop(); navigate(parts);
-    loadSources([{ name, get: backend.getter(parts, name) }]); }
+    fetch('/files/' + [...parts, name].map(encodeURIComponent).join('/'), { method: 'HEAD' }).then(r => +r.headers.get('content-length') || 0).catch(() => 0)
+      .then(size => loadSources([backend.getter(parts, name, size)])); }
   else navigate([]);
 }
 else $('list').innerHTML = '<div class="item muted" style="cursor:default;white-space:normal">' +

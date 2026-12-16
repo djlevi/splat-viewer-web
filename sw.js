@@ -1,4 +1,4 @@
-const C = 'splat-viewer-v5';
+const C = 'splat-viewer-v6';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 // librerías externas que también se guardan para poder usar el visor sin conexión
 const CDN = ['cdn.jsdelivr.net', 'sparkjs.dev'];

@@ -4,7 +4,7 @@ Browser viewer for 3D Gaussian Splatting files and frame sequences (4D / volumet
 
 Runs entirely in the browser: files are read on the device and never uploaded. Rendering uses [Spark](https://sparkjs.dev) on top of three.js.
 
-**Formats:** PLY (3DGS), SPZ, SPLAT, KSPLAT, SOG.
+**Formats:** PLY (3DGS), SPZ, SPLAT, KSPLAT, SOG, RAD (Spark streamed LoD).
 
 ## Usage
 - **Open folder…** (any browser; Chrome/Edge use the File System Access API, Safari/Firefox a folder upload picker): browse a folder on your disk from the side panel. Click a file to view it, or **Load folder as sequence** to play every frame in it (sorted by name).
@@ -17,6 +17,9 @@ Runs entirely in the browser: files are read on the device and never uploaded. R
 - **Game-style movement:** W A S D or arrow keys move towards where you look · Q / E down / up · Shift faster.
 - **Keyboard:** C orbit scene centre · F frame · Space play/pause · `,` `.` step (Shift: ±10) · Home/End · L loop.
 - **Orientation:** automatic up axis (standing subjects use their long axis, flat scenes the dominant plane) and robust auto-framing; override with the *Up* selector and free X/Y/Z rotation sliders.
+
+## Large files
+Files over 256 MB load progressively: a quick preview (a uniform 1-in-N sample of the splats, streamed from disk in a couple of seconds) appears first, then the full file is streamed and a level-of-detail tree is built in a background worker, so only the splats needed for the current view are drawn. A 2.2 GB / 10M-splat PLY shows its preview in about a second and full detail in under half a minute on a recent Mac. *Detail* sets the LoD splat budget. `.rad` files (Spark's streamed LoD format) load coarse-to-fine when served over HTTP.
 
 ## Lens and lighting
 - **Lens / depth of field:** focal length (14–200 mm, full-frame field of view), aperture f/1.2–f/22 and focus distance for real bokeh. Click-to-focus (🎯 or Alt+click), or let focus follow the orbit point. Set the scene scale (metres per unit) for physically plausible blur.

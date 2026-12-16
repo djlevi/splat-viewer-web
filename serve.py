@@ -68,6 +68,20 @@ class H(http.server.SimpleHTTPRequestHandler):
         except FileNotFoundError:
             self.send_error(404)
 
+    def do_HEAD(self):
+        u = urllib.parse.urlparse(self.path)
+        try:
+            if u.path.startswith('/files/'):
+                p = safe(urllib.parse.unquote(u.path[len('/files/'):]))
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(os.path.getsize(p)))
+                self.end_headers()
+                return
+            self.send_error(404)
+        except (PermissionError, FileNotFoundError):
+            self.send_error(404)
+
     def send_file(self, p, ctype):
         size = os.path.getsize(p)
         self.send_response(200)
