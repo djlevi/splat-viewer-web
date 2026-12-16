@@ -26,7 +26,10 @@ Files over 256 MB load progressively: a quick preview (a uniform 1-in-N sample o
 A `.trigsbin` file stores how each splat moves, not one file per frame. The viewer computes every frame on the fly in background workers (the TRiGS motion model: per-splat SE(3) motion with quadratic Bézier coefficients and a Gaussian temporal opacity window, as described in the [TRiGS paper](https://arxiv.org/abs/2604.00538)), so a 300 MB file plays as a full sequence without unpacking it to disk. This is an independent implementation from the published equations and the open (MIT) file format; it does not include code from the AGPL-licensed trainer. Colour uses the base (view-independent) term only. Sample sequences are available on the Open4DGS site; they require attribution.
 
 ## Layers
-Use *Layers → Add splat…* (or Shift+click a file in the folder list) to place another splat on top of the current scene — for example a subject from a 4D sequence inside a scanned set. Select a layer and use the gizmo to move, rotate or scale it; the spotlight lights layers too.
+Use *Layers → Add splat…* (or Shift+click a file in the folder list) to place another splat on top of the current scene — for example a subject from a 4D sequence inside a scanned set. Select a layer — or the base scene/sequence itself — and use the gizmo to move, rotate or scale it; *Hide gizmos* (or G) hides every gizmo, including the light's. The spotlight lights layers too.
+
+## Smooth playback and memory
+Lighting is computed in background workers and frames are lit ahead of playback, so the animation never blocks and a frame is never shown unlit. For long PLY sequences, untick *View-dependent colour (SH)* before loading: frames load without spherical-harmonic coefficients, using about 2–4× less memory. *Load 1 of every N frames* and *Max frames in memory* reduce it further.
 
 ## Lens and lighting
 - **Lens / depth of field:** focal length (14–200 mm, full-frame field of view), aperture f/1.2–f/22 and focus distance for real bokeh. Click-to-focus (🎯 or Alt+click), or let focus follow the orbit point. Set the scene scale (metres per unit) for physically plausible blur.

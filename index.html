@@ -74,6 +74,7 @@
       <label class="muted">Load 1 of every <select id="every"><option selected>1</option><option>2</option><option>4</option><option>8</option></select> frames</label>
       <label class="muted">Max <select id="maxframes"><option>32</option><option>64</option><option selected>130</option><option>260</option><option value="100000">all</option></select> frames in memory</label>
       <label class="muted" title="Files over 256 MB: quick preview first, then full detail streamed with level of detail (LoD)"><input type="checkbox" id="lodbig" checked> Progressive + LoD for big files</label>
+      <label class="muted" title="Spherical harmonics: colour that changes with the viewing angle. Off = about 4× less memory and smoother playback for long sequences."><input type="checkbox" id="shcol" checked> View-dependent colour (SH)</label>
       <label class="muted">Detail <select id="lodscale"><option value="0.5">low</option><option value="1" selected>normal</option><option value="2">high</option><option value="3">ultra</option></select></label>
       <button id="loaddir" class="primary" disabled>Load folder as sequence</button>
       <button id="pickdir">Open folder…</button>
@@ -98,7 +99,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
-    <span id="appver" class="muted" title="App version">v10</span>
+    <span id="appver" class="muted" title="App version">v11</span>
   </div>
 
   <div id="view">
@@ -130,8 +131,9 @@
         <summary>🧩 Layers</summary>
         <div class="row"><label class="btn" title="Add a splat on top of the current scene (e.g. a subject on a set). Shift+click a file in the folder list does the same.">＋ Add splat…<input id="addlayer" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.rad"></label></div>
         <div class="row"><span>Gizmo</span><button id="lmove" class="on" title="Move">Move</button><button id="lrot" title="Rotate">Rotate</button><button id="lscale" title="Scale (uniform)">Scale</button></div>
+        <div class="row"><button id="hidegiz" title="Hide all gizmos (layers and light) — G">Hide gizmos</button></div>
         <div id="layerlist"></div>
-        <div class="info" id="layerinfo">The main scene (or 4D sequence) stays as the base; added splats can be moved, rotated and scaled with the gizmo.</div>
+        <div class="info" id="layerinfo">Click a name to move, rotate or scale it with the gizmo — the base scene or sequence too.</div>
       </details>
     </div>
     <div id="msg"><div><b>Gaussian Splat Viewer</b><br><span class="muted">Browse on the left.
@@ -139,7 +141,7 @@
     <div id="help">
       <b>Mouse / trackpad</b><br>Left: orbit · Right: look around · Middle, Shift+left or two fingers: pan · Wheel/pinch: zoom to cursor · Double-click: orbit that point<br><br>
       <b>Move (game style)</b><br>W A S D or arrows: forward / strafe relative to the current view · Q / E: down / up relative to the view · Shift: fast<br><br>
-      <b>Layers</b><br>Shift+click a file in the list to add it on top of the scene, then drag the gizmo to place it<br><br><b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
+      <b>Layers</b><br>Shift+click a file in the list to add it on top of the scene, then drag the gizmo to place it · G: hide / show gizmos<br><br><b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
     </div>
   </div>
 
@@ -186,6 +188,7 @@ $('lodscale').addEventListener('change', () => { spark.lodSplatScale = +$('lodsc
 controls.enableDamping = true; controls.screenSpacePanning = true;
 const world = new THREE.Group(); scene.add(world);       // orientación (eje arriba) + giro
 const holder = new THREE.Group(); world.add(holder);       // recentrado
+const baseGroup = new THREE.Group(); holder.add(baseGroup); // escena base (movible con el gizmo de capas)
 function resize() { const r = view.getBoundingClientRect(); renderer.setSize(r.width, r.height, false);
   camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); }
 new ResizeObserver(resize).observe(view); resize();
@@ -293,18 +296,18 @@ function frameCamera() {
 
 // ---------- fotogramas ----------
 let meshes = [], names = [], cur = 0, playing = false, dir = 1, acc = 0, lastT = 0, loadToken = 0;
-let beforeShow = null;
-const lightCache = new Map();   // mesh -> {N, c, n, r} geometría para iluminar (máx. 4 en memoria)
 const baseStore = new WeakMap(); // mesh -> color original empaquetado (siempre, 4 B/splat)
 const litVer = new WeakMap();    // mesh -> versión de luz con la que está iluminado (-1 = original)
-function clearAll() { stopDyn(); for (const m of new Set(meshes)) { holder.remove(m); m.dispose?.(); } meshes = []; names = []; lightCache.clear(); }
+function clearAll() { stopDyn(); for (const m of new Set(meshes)) { baseGroup.remove(m); m.dispose?.(); } meshes = []; names = []; holdIdx = null; }
 function show(i) {
   if (!meshes.length) return;
   i = Math.max(0, Math.min(meshes.length - 1, i));
   if (dyn) {   // .trigsbin: una sola malla; el fotograma se calcula en el worker
     cur = i; requestDyn(i * dyn.every);
   } else {
-    beforeShow?.(meshes[i]);   // con foco: iluminar antes de mostrar, para que nunca aparezca sin luz
+    // con foco: un fotograma que aún no tiene luz no se muestra; se mantiene el actual hasta que el worker lo ilumine
+    if ($('lighton').checked && meshes[i] !== meshes[cur] && !isLit(meshes[i]) && meshes[cur]?.visible) { holdIdx = i; return; }
+    holdIdx = null;
     if (meshes[cur] && cur !== i) meshes[cur].visible = false;
     cur = i; meshes[cur].visible = true;
   }
@@ -368,6 +371,21 @@ async function buildPreview(src, targetN, token) {
   return { buf: res.buffer, k, N };
 }
 
+// quita los coeficientes SH (f_rest_*) de un PLY binario de floats: ~4× menos memoria
+function stripSH(buf) {
+  const b = new Uint8Array(buf), txt = new TextDecoder().decode(b.subarray(0, Math.min(b.length, 65536)));
+  const e = txt.indexOf('end_header'); if (e < 0) return buf;
+  let he = e + 10; if (txt[he] === '\r') he++; he++;
+  const lines = txt.slice(0, e).split(/\r?\n/); let n = 0, inV = false; const props = [];
+  for (const l of lines) { const t = l.trim().split(/\s+/); if (t[0] === 'element') { inV = t[1] === 'vertex'; if (inV) n = +t[2]; else if (+t[2] > 0) return buf; }
+    else if (t[0] === 'property' && inV) props.push(t); }
+  if (!props.some(t => /^f_rest_/.test(t[2])) || !props.every(t => t[1] === 'float' || t[1] === 'float32')) return buf;
+  const keep = props.map((t, i) => [t, i]).filter(([t]) => !/^f_rest_/.test(t[2])).map(([, i]) => i), K = props.length, k2 = keep.length;
+  const hdr = lines.filter(l => !/^property\s+\S+\s+f_rest_/.test(l.trim())).join('\n') + '\nend_header\n';
+  const hb = new TextEncoder().encode(hdr), src = new Float32Array(buf.slice(he, he + n * K * 4)), out = new Float32Array(n * k2);
+  for (let i = 0; i < n; i++) for (let j = 0; j < k2; j++) out[i * k2 + j] = src[i * K + keep[j]];
+  const res = new Uint8Array(hb.length + out.byteLength); res.set(hb); res.set(new Uint8Array(out.buffer), hb.length); return res.buffer;
+}
 // centro/eje "arriba" a partir de los splats ya empaquetados (sirve también para mallas LoD)
 function analyseMesh(mesh) {
   const arr = mesh.packedSplats?.packedArray, n = mesh.packedSplats?.numSplats; if (!arr || !n) return null;
@@ -393,7 +411,8 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
     try {
       let mesh, preview = null;
       if (!big || !$('lodbig').checked) {
-        const buf = await src.get();
+        let buf = await src.get();
+        if (!$('shcol').checked && /\.ply$/i.test(src.name)) buf = stripSH(buf);
         if (i === 0) { const pts = readXYZO(buf); if (pts && pts.length > 50) sceneInfo = analyse(pts); }
         mesh = new SplatMesh({ fileBytes: buf, fileName: src.name });
       } else {
@@ -406,7 +425,7 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
             const pts = readXYZO(pv.buf); if (pts && pts.length > 50) sceneInfo = analyse(pts);
             preview = new SplatMesh({ fileBytes: pv.buf, fileName: 'preview.ply' }); await preview.initialized;
             if (token !== loadToken) { preview.dispose?.(); return; }
-            holder.add(preview); preview.visible = true; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+            baseGroup.add(preview); preview.visible = true; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
             applyOrientation(); $('msg').style.display = 'none';
             $('progress').textContent = `Preview: ${Math.round(pv.N / pv.k).toLocaleString('en')} of ${pv.N.toLocaleString('en')} splats (${((performance.now() - t0) / 1000).toFixed(1)} s) · loading full detail…`;
           }
@@ -422,16 +441,17 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
         const timer = setInterval(() => { if (token === loadToken && !mesh.isInitialized) $('progress').textContent = `${preview ? 'Preview shown · ' : ''}Building level of detail… ${((performance.now() - t1) / 1000).toFixed(0)} s`; }, 1000);
         try { await mesh.initialized; } finally { clearInterval(timer); }
         if (token !== loadToken) { mesh.dispose?.(); preview?.dispose?.(); return; }
-        if (preview) { holder.remove(preview); preview.dispose?.(); }
+        if (preview) { baseGroup.remove(preview); preview.dispose?.(); }
         if (i === 0 && !sceneInfo) sceneInfo = analyseMesh(mesh);
       }
       if (token !== loadToken) { mesh.dispose?.(); return; }
-      mesh.visible = false; holder.add(mesh); meshes.push(mesh); names.push(src.name);
+      mesh.visible = false; baseGroup.add(mesh); meshes.push(mesh); names.push(src.name);
       if (i === 0) { const hadInfo = !!sceneInfo; if (!sceneInfo) sceneInfo = { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
         if (!preview || !hadInfo) applyOrientation(); show(0); }
       $('scrub').max = meshes.length - 1;
     } catch (e) { console.error(src.name, e); $('progress').textContent = `Error in ${src.name}: ${e.message}`; }
   }
+  renderLayers();
   if (token === loadToken) $('progress').textContent = `${meshes.length} frame(s)` + (srcs.length >= max ? ` (limit ${max})` : '') +
     (srcs.length === 1 && (srcs[0].size || 0) >= BIG ? ` · ${fmtMB(srcs[0].size)} with level of detail` : '');
 }
@@ -617,25 +637,37 @@ async function loadTrigs(src, token) {
     if (!dyn || dyn.workers !== workers) return;
     dyn.parts[w] = data; dyn.ms = Math.max(dyn.ms, data.ms);
     if (++dyn.got < workers.length) return;
-    let k = 0; const arr = ps.packedArray;
-    for (const p of dyn.parts) { arr.set(p.packed, k * 4); k += p.n; }
-    arr.fill(0, k * 4, Math.max(k, ps.numSplats) * 4); ps.numSplats = k;
-    ps.needsUpdate = true; mesh.updateVersion?.();
-    lightCache.delete(mesh); baseStore.delete(mesh); litVer.delete(mesh);   // geometría nueva: la luz se recalcula
-    if ($('lighton').checked) relight(mesh);
-    dyn.busy = false; dyn.shown = data.frame;
+    let k = 0; const full = new Uint32Array(dyn.parts.reduce((s, p) => s + p.n, 0) * 4);
+    for (const p of dyn.parts) { full.set(p.packed, k * 4); k += p.n; }
+    const frameNo = data.frame;
+    const apply = (lit, ver) => {
+      if (!dyn || dyn.workers !== workers) return;
+      const arr = ps.packedArray, base = new Uint32Array(k);
+      for (let i = 0; i < k; i++) base[i] = full[i * 4];
+      arr.set(full); if (lit) for (let i = 0; i < k; i++) arr[i * 4] = lit[i];
+      arr.fill(0, k * 4, Math.max(k, ps.numSplats) * 4); ps.numSplats = k;
+      ps.needsUpdate = true; mesh.updateVersion?.();
+      baseStore.set(mesh, base); geomStamp.set(mesh, (geomStamp.get(mesh) || 0) + 1); litVer.set(mesh, lit ? ver : -1);
+      dyn.busy = false; dyn.shown = frameNo; afterApply(k);
+    };
+    if ($('lighton').checked) {   // iluminar en un worker antes de mostrar: el fotograma nunca aparece sin luz
+      const ver = lightVersion, P = lightParams(mesh);
+      lightRun(full.slice(), P, true).then(({ out }) => apply(out, ver));
+    } else apply(null, 0);
+  };
+  const afterApply = k => {
     if (dyn.first) { dyn.first = false; sceneInfo = analyseMesh(mesh) || { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
       mesh.visible = true; applyOrientation(); }
-    if (!playing) $('progress').textContent = `${k.toLocaleString('en')} splats · frame computed in ${Math.round(dyn.ms)} ms (${workers.length} threads)`;
+    if (!playing) $('progress').textContent = `${k.toLocaleString('en')} splats · frame computed in ${Math.round(dyn.ms)} ms (${dyn.workers.length} threads)`;
     if (dyn.want !== dyn.shown) requestDyn(dyn.want);
   };
   workers.forEach((wk, i) => { wk.onmessage = e => { if (e.data.frame != null) onPart(i, e.data); }; });
-  holder.add(mesh); mesh.visible = false;
+  baseGroup.add(mesh); mesh.visible = false;
   meshes = new Array(n).fill(mesh); names = Array.from({ length: n }, (_, i) => `${src.name} · ${i * every}/${meta.total}`);
   $('scrub').max = n - 1;
   const want = Math.round(meta.fps / every), opt = [...$('fps').options].map(o => +o.value).filter(v => v <= want).pop();
   if (opt) $('fps').value = String(opt);
-  cur = 0; show(0);
+  cur = 0; show(0); renderLayers();
   $('progress').textContent = `${src.name}: ${meta.total} frames @ ${meta.fps} fps, ${meta.splats.toLocaleString('en')} moving splats · computed on the fly`;
 }
 function requestDyn(gf) {
@@ -918,29 +950,145 @@ tc.addEventListener('objectChange', () => {
   }
   updateMarkers(); requestRelight(); });
 
-let lightVersion = 0, relightDirty = false, relightForce = false, lastRelight = 0;
-function getCache(mesh) {
-  if (lightCache.has(mesh)) return lightCache.get(mesh);
-  const ps = mesh.packedSplats; if (!ps || !ps.packedArray) return null;
-  const N = ps.numSplats, arr = ps.packedArray;
-  const c = new Float32Array(N * 3), n = new Float32Array(N * 3), r = new Float32Array(N);
-  let base = baseStore.get(mesh);
-  if (!base) { base = new Uint32Array(N); for (let i = 0; i < N; i++) base[i] = arr[i * 4]; baseStore.set(mesh, base); }
-  ps.forEachSplat((i, ce, sc, q) => {
-    c[i * 3] = ce.x; c[i * 3 + 1] = ce.y; c[i * 3 + 2] = ce.z;
-    const a = sc.x <= sc.y ? (sc.x <= sc.z ? 0 : 2) : (sc.y <= sc.z ? 1 : 2);
-    const { x, y, z, w } = q;
-    let nx, ny, nz;
-    if (a === 0) { nx = 1 - 2 * (y * y + z * z); ny = 2 * (x * y + w * z); nz = 2 * (x * z - w * y); }
-    else if (a === 1) { nx = 2 * (x * y - w * z); ny = 1 - 2 * (x * x + z * z); nz = 2 * (y * z + w * x); }
-    else { nx = 2 * (x * z + w * y); ny = 2 * (y * z - w * x); nz = 1 - 2 * (x * x + y * y); }
-    n[i * 3] = nx; n[i * 3 + 1] = ny; n[i * 3 + 2] = nz;
-    r[i] = Math.max(sc.x, sc.y, sc.z);
+let lightVersion = 0, gizmosHidden = false;
+// La iluminación se calcula en workers: no bloquea la animación. Cada fotograma se ilumina con antelación
+// (en el sentido de reproducción) y un fotograma nunca se muestra sin luz: si aún no está listo, se mantiene el anterior.
+function lightWorker() {
+  const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+  const half = h => { const e = h >> 10 & 31, m = h & 1023; const v = e === 0 ? m / 1024 * 6.103515625e-5 : e === 31 ? 0 : Math.pow(2, e - 15) * (1 + m / 1024); return h >> 15 ? -v : v; };
+  const HL = new Float32Array(65536); for (let h = 0; h < 65536; h++) HL[h] = half(h);
+  const SM = 512, shadow = new Float32Array(SM * SM);
+  onmessage = ({ data }) => {
+    const { words, P } = data, N = words.length / 4, t0 = performance.now();
+    const { Lp, D, R, U, tanA, cosOut, cosIn, I, amb, col, rmin, rr, lnMin, lnMax, useShadow, d0 } = P;
+    const lnK = (lnMax - lnMin) / 254;
+    const c = new Float32Array(N * 3), n = new Float32Array(N * 3), r = new Float32Array(N);
+    for (let i = 0; i < N; i++) {   // geometría desde el formato empaquetado: centro (half), escalas (log 8 bits), cuaternión (oct 8+8+8)
+      const w1 = words[i * 4 + 1], w2 = words[i * 4 + 2], w3 = words[i * 4 + 3];
+      c[i * 3] = HL[w1 & 65535]; c[i * 3 + 1] = HL[w1 >>> 16]; c[i * 3 + 2] = HL[w2 & 65535];
+      const s0 = w3 & 255, s1 = w3 >>> 8 & 255, s2 = w3 >>> 16 & 255;
+      const sx = s0 ? Math.exp(lnMin + (s0 - 1) * lnK) : 0, sy = s1 ? Math.exp(lnMin + (s1 - 1) * lnK) : 0, sz = s2 ? Math.exp(lnMin + (s2 - 1) * lnK) : 0;
+      let fx = (w2 >>> 16 & 255) / 255 * 2 - 1, fy = (w2 >>> 24) / 255 * 2 - 1; const fz = 1 - Math.abs(fx) - Math.abs(fy), t = Math.max(-fz, 0);
+      fx += fx >= 0 ? -t : t; fy += fy >= 0 ? -t : t; const al = Math.hypot(fx, fy, fz) || 1;
+      const th = (w3 >>> 24) / 255 * Math.PI * 0.5, sn = Math.sin(th) / al;
+      const x = fx * sn, y = fy * sn, z = fz * sn, w = Math.cos(th);
+      const a = sx <= sy ? (sx <= sz ? 0 : 2) : (sy <= sz ? 1 : 2);
+      let nx, ny, nz;
+      if (a === 0) { nx = 1 - 2 * (y * y + z * z); ny = 2 * (x * y + w * z); nz = 2 * (x * z - w * y); }
+      else if (a === 1) { nx = 2 * (x * y - w * z); ny = 1 - 2 * (x * x + z * z); nz = 2 * (y * z + w * x); }
+      else { nx = 2 * (x * z + w * y); ny = 2 * (y * z - w * x); nz = 1 - 2 * (x * x + y * y); }
+      n[i * 3] = nx; n[i * 3 + 1] = ny; n[i * 3 + 2] = nz; r[i] = Math.max(sx, sy, sz);
+    }
+    if (useShadow) {   // shadow map: profundidad mínima vista desde el foco
+      shadow.fill(Infinity);
+      for (let i = 0; i < N; i++) {
+        const vx = c[i * 3] - Lp[0], vy = c[i * 3 + 1] - Lp[1], vz = c[i * 3 + 2] - Lp[2];
+        const z = vx * D[0] + vy * D[1] + vz * D[2]; if (z <= 1e-6) continue;
+        const k = 1 / (z * tanA);
+        const px = ((vx * R[0] + vy * R[1] + vz * R[2]) * k * 0.5 + 0.5) * SM, py = ((vx * U[0] + vy * U[1] + vz * U[2]) * k * 0.5 + 0.5) * SM;
+        if (px < 0 || py < 0 || px >= SM || py >= SM) continue;
+        const rad = Math.min(3, Math.max(1, r[i] * k * 0.5 * SM * 1.5)) | 0, ix = px | 0, iy = py | 0;
+        for (let yy = Math.max(0, iy - rad); yy <= Math.min(SM - 1, iy + rad); yy++)
+          for (let xx = Math.max(0, ix - rad); xx <= Math.min(SM - 1, ix + rad); xx++) { const j = yy * SM + xx; if (z < shadow[j]) shadow[j] = z; }
+      }
+    }
+    const out = new Uint32Array(N);
+    const ch = (b, f) => { const v = (rmin + (b / 255) * rr) * f; const o = Math.round((v - rmin) / rr * 255); return o < 0 ? 0 : o > 255 ? 255 : o; };
+    for (let i = 0; i < N; i++) {
+      const vx = c[i * 3] - Lp[0], vy = c[i * 3 + 1] - Lp[1], vz = c[i * 3 + 2] - Lp[2];
+      const dist = Math.hypot(vx, vy, vz) || 1e-9, z = vx * D[0] + vy * D[1] + vz * D[2], cosT = z / dist;
+      let lit = 0;
+      if (z > 0 && cosT > cosOut) {
+        let sp = cosT >= cosIn ? 1 : (cosT - cosOut) / Math.max(cosIn - cosOut, 1e-6); sp = sp * sp * (3 - 2 * sp);
+        const diff = Math.abs((vx * n[i * 3] + vy * n[i * 3 + 1] + vz * n[i * 3 + 2]) / dist), att = Math.min(4, (d0 / dist) ** 2);
+        let sh = 1;
+        if (useShadow) {
+          const k = 1 / (z * tanA);
+          const px = ((vx * R[0] + vy * R[1] + vz * R[2]) * k * 0.5 + 0.5) * SM | 0, py = ((vx * U[0] + vy * U[1] + vz * U[2]) * k * 0.5 + 0.5) * SM | 0;
+          const bias = z * 0.02 + r[i] * 2; let s = 0, cnt = 0;
+          for (let yy = py - 1; yy <= py + 1; yy++) for (let xx = px - 1; xx <= px + 1; xx++) {
+            if (xx < 0 || yy < 0 || xx >= SM || yy >= SM) continue; cnt++; if (z - bias <= shadow[yy * SM + xx]) s++; }
+          sh = cnt ? s / cnt : 1;
+        }
+        lit = I * sp * (0.25 + 0.75 * diff) * att * sh;
+      }
+      const w0 = words[i * 4], fr = amb + lit * col[0], fg = amb + lit * col[1], fb = amb + lit * col[2];
+      out[i] = (ch(w0 & 255, fr) | ch(w0 >>> 8 & 255, fg) << 8 | ch(w0 >>> 16 & 255, fb) << 16 | (w0 & 0xff000000)) >>> 0;
+    }
+    postMessage({ out, ms: performance.now() - t0 }, [out.buffer]);
+  };
+}
+const lightPool = { free: [], queue: [], size: Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 3)) };
+{ const url = URL.createObjectURL(new Blob(['(' + lightWorker.toString() + ')()'], { type: 'text/javascript' }));
+  for (let i = 0; i < lightPool.size; i++) lightPool.free.push(new Worker(url)); URL.revokeObjectURL(url); }
+function lightRun(words, P, prio) {
+  return new Promise(res => { const j = { words, P, res }; prio ? lightPool.queue.unshift(j) : lightPool.queue.push(j); lightDrain(); });
+}
+function lightDrain() {
+  while (lightPool.free.length && lightPool.queue.length) {
+    const w = lightPool.free.pop(), j = lightPool.queue.shift();
+    w.onmessage = e => { lightPool.free.push(w); j.res(e.data); lightDrain(); };
+    w.postMessage({ words: j.words, P: j.P }, [j.words.buffer]);
+  }
+}
+// parámetros de la luz en el espacio local de la malla
+function lightParams(mesh) {
+  mesh.updateMatrixWorld(true);
+  const inv = mesh.matrixWorld.clone().invert();
+  const Lp = lightObj.position.clone().applyMatrix4(inv), Lt = targetObj.position.clone().applyMatrix4(inv);
+  const D = Lt.clone().sub(Lp).normalize();
+  const helper = Math.abs(D.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const Rv = new THREE.Vector3().crossVectors(D, helper).normalize(), Uv = new THREE.Vector3().crossVectors(Rv, D);
+  const half = THREE.MathUtils.degToRad(+$('lcone').value), col = new THREE.Color($('lcol').value), enc = mesh.packedSplats.splatEncoding || {};
+  return { Lp: Lp.toArray(), D: D.toArray(), R: Rv.toArray(), U: Uv.toArray(), tanA: Math.tan(half), cosOut: Math.cos(half),
+    cosIn: Math.cos(half * (1 - +$('lsoft').value / 100 * 0.9)), I: +$('lint').value / 100, amb: +$('lamb').value / 100, col: [col.r, col.g, col.b],
+    rmin: enc.rgbMin ?? 0, rr: (enc.rgbMax ?? 1) - (enc.rgbMin ?? 0), lnMin: enc.lnScaleMin ?? -12, lnMax: enc.lnScaleMax ?? 9,
+    useShadow: $('shadows').checked, d0: Lp.distanceTo(Lt) || 1 };
+}
+const inflight = new Map();   // mesh -> versión de luz en cálculo
+let geomStamp = new WeakMap(); // mesh -> contador de geometría (las secuencias .trigsbin la cambian en cada fotograma)
+function baseOf(mesh) {
+  let base = baseStore.get(mesh); const ps = mesh.packedSplats, N = ps.numSplats;
+  if (!base || base.length !== N) { base = new Uint32Array(N); for (let i = 0; i < N; i++) base[i] = ps.packedArray[i * 4]; baseStore.set(mesh, base); }
+  return base;
+}
+// palabras empaquetadas con el color original en la palabra 0 (lo que necesita el worker)
+function wordsWithBase(mesh) {
+  const ps = mesh.packedSplats, N = ps.numSplats, base = baseOf(mesh), w = ps.packedArray.slice(0, N * 4);
+  for (let i = 0; i < N; i++) w[i * 4] = base[i];
+  return w;
+}
+function lightMesh(mesh, prio) {
+  const ps = mesh.packedSplats; if (!ps?.packedArray || !ps.numSplats) return;
+  const ver = lightVersion, stamp = geomStamp.get(mesh) || 0; inflight.set(mesh, ver);
+  lightRun(wordsWithBase(mesh), lightParams(mesh), prio).then(({ out, ms }) => {
+    if (inflight.get(mesh) === ver) inflight.delete(mesh);
+    if (!$('lighton').checked || !ps.packedArray || (geomStamp.get(mesh) || 0) !== stamp || out.length !== ps.numSplats) return;
+    if ((litVer.get(mesh) ?? -1) > ver) return;
+    const arr = ps.packedArray; for (let i = 0; i < out.length; i++) arr[i * 4] = out[i];
+    ps.needsUpdate = true; mesh.updateVersion?.(); litVer.set(mesh, ver);
+    if (mesh === meshes[cur]) $('lightinfo').textContent = `${out.length.toLocaleString('en')} splats lit in ${Math.round(ms)} ms (background)`;
+    if (holdIdx != null && meshes[holdIdx] === mesh) { const i = holdIdx; holdIdx = null; show(i); }
   });
-  const e = { N, c, n, r, base, enc: ps.splatEncoding || {}, version: -1 };
-  lightCache.set(mesh, e);
-  if (lightCache.size > 4) { const k = lightCache.keys().next().value; lightCache.delete(k); }   // el color original sigue en baseStore
-  return e;
+}
+let holdIdx = null;   // fotograma esperando a estar iluminado
+const isLit = m => (litVer.get(m) ?? -1) >= 0;
+function pumpLight() {
+  if (!$('lighton').checked) return;
+  const want = [];
+  if (meshes[cur]) want.push(meshes[cur]);
+  if (holdIdx != null && meshes[holdIdx]) want.push(meshes[holdIdx]);
+  for (const L of layers) if (L.visible) want.push(L.mesh);
+  if (!dyn && meshes.length > 1) for (let k = 1; k < meshes.length; k++) want.push(meshes[((cur + dir * k) % meshes.length + meshes.length) % meshes.length]);
+  for (const m of want) {
+    if (!lightPool.free.length || lightPool.queue.length) break;
+    if (litVer.get(m) === lightVersion || inflight.get(m) === lightVersion) continue;
+    lightMesh(m, m === meshes[cur]);
+  }
+  if (!dyn && meshes.length > 1) {
+    const done = meshes.filter(m => litVer.get(m) === lightVersion).length;
+    if (done < meshes.length) $('lightinfo').textContent = `Lighting frames in background: ${done}/${meshes.length}`;
+  }
 }
 function restoreMesh(mesh) {
   const arr = mesh.packedSplats?.packedArray, base = baseStore.get(mesh); if (!arr || !base) return;
@@ -948,74 +1096,7 @@ function restoreMesh(mesh) {
   for (let i = 0; i < base.length; i++) arr[i * 4] = base[i];
   mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.(); litVer.set(mesh, -1);
 }
-const SM = 512, shadowMap = new Float32Array(SM * SM);
-function relight(mesh) {
-  const e = getCache(mesh); if (!e) return;
-  const arr = mesh.packedSplats.packedArray, { N, c, n, r } = e, base = baseStore.get(mesh);
-  if (!$('lighton').checked) { restoreMesh(mesh); return; }
-  const t0 = performance.now();
-  mesh.updateMatrixWorld(true);
-  const inv = mesh.matrixWorld.clone().invert();
-  const Lp = lightObj.position.clone().applyMatrix4(inv), Lt = targetObj.position.clone().applyMatrix4(inv);
-  const d0 = Lp.distanceTo(Lt) || 1;
-  const D = Lt.clone().sub(Lp).normalize();
-  const helper = Math.abs(D.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-  const R = new THREE.Vector3().crossVectors(D, helper).normalize(), U = new THREE.Vector3().crossVectors(R, D);
-  const half = THREE.MathUtils.degToRad(+$('lcone').value), tanA = Math.tan(half);
-  const cosOut = Math.cos(half), cosIn = Math.cos(half * (1 - +$('lsoft').value / 100 * 0.9));
-  const I = +$('lint').value / 100, amb = +$('lamb').value / 100;
-  const col = new THREE.Color($('lcol').value);
-  const rmin = e.enc.rgbMin ?? 0, rr = (e.enc.rgbMax ?? 1) - rmin;
-  const useShadow = $('shadows').checked;
-  // 1) shadow map (profundidad mínima vista desde el foco)
-  if (useShadow) {
-    shadowMap.fill(Infinity);
-    for (let i = 0; i < N; i++) {
-      const vx = c[i * 3] - Lp.x, vy = c[i * 3 + 1] - Lp.y, vz = c[i * 3 + 2] - Lp.z;
-      const z = vx * D.x + vy * D.y + vz * D.z; if (z <= 1e-6) continue;
-      const k = 1 / (z * tanA);
-      const px = ((vx * R.x + vy * R.y + vz * R.z) * k * 0.5 + 0.5) * SM, py = ((vx * U.x + vy * U.y + vz * U.z) * k * 0.5 + 0.5) * SM;
-      if (px < 0 || py < 0 || px >= SM || py >= SM) continue;
-      const rad = Math.min(3, Math.max(1, r[i] * k * 0.5 * SM * 1.5)) | 0;
-      const ix = px | 0, iy = py | 0;
-      for (let yy = Math.max(0, iy - rad); yy <= Math.min(SM - 1, iy + rad); yy++)
-        for (let xx = Math.max(0, ix - rad); xx <= Math.min(SM - 1, ix + rad); xx++) {
-          const j = yy * SM + xx; if (z < shadowMap[j]) shadowMap[j] = z; }
-    }
-  }
-  // 2) sombreado por splat
-  for (let i = 0; i < N; i++) {
-    let vx = c[i * 3] - Lp.x, vy = c[i * 3 + 1] - Lp.y, vz = c[i * 3 + 2] - Lp.z;
-    const dist = Math.hypot(vx, vy, vz) || 1e-9;
-    const z = vx * D.x + vy * D.y + vz * D.z;
-    let lit = 0;
-    const cosT = z / dist;
-    if (z > 0 && cosT > cosOut) {
-      let spot = cosT >= cosIn ? 1 : (cosT - cosOut) / Math.max(cosIn - cosOut, 1e-6); spot = spot * spot * (3 - 2 * spot);
-      const diff = Math.abs((vx * n[i * 3] + vy * n[i * 3 + 1] + vz * n[i * 3 + 2]) / dist);
-      const att = Math.min(4, (d0 / dist) ** 2);
-      let sh = 1;
-      if (useShadow) {
-        const k = 1 / (z * tanA);
-        const px = ((vx * R.x + vy * R.y + vz * R.z) * k * 0.5 + 0.5) * SM | 0, py = ((vx * U.x + vy * U.y + vz * U.z) * k * 0.5 + 0.5) * SM | 0;
-        const bias = z * 0.02 + r[i] * 2;
-        let s = 0, cnt = 0;
-        for (let yy = py - 1; yy <= py + 1; yy++) for (let xx = px - 1; xx <= px + 1; xx++) {
-          if (xx < 0 || yy < 0 || xx >= SM || yy >= SM) continue; cnt++; if (z - bias <= shadowMap[yy * SM + xx]) s++; }
-        sh = cnt ? s / cnt : 1;
-      }
-      lit = I * spot * (0.25 + 0.75 * diff) * att * sh;
-    }
-    const w0 = base[i];
-    const fr = amb + lit * col.r, fg = amb + lit * col.g, fb = amb + lit * col.b;
-    const ch = (b, f) => { const v = (rmin + (b / 255) * rr) * f; let o = Math.round((v - rmin) / rr * 255); return o < 0 ? 0 : o > 255 ? 255 : o; };
-    arr[i * 4] = (ch(w0 & 255, fr) | ch(w0 >>> 8 & 255, fg) << 8 | ch(w0 >>> 16 & 255, fb) << 16 | (w0 & 0xff000000)) >>> 0;
-  }
-  mesh.packedSplats.needsUpdate = true; mesh.updateVersion?.();
-  litVer.set(mesh, lightVersion);
-  $('lightinfo').textContent = `${N.toLocaleString('en')} splats lit in ${Math.round(performance.now() - t0)} ms`;
-}
-function requestRelight(force) { lightVersion++; relightDirty = true; if (force) relightForce = true; }
+function requestRelight() { lightVersion++; }
 function updateMarkers() {
   const show = $('lighton').checked && $('lmarkers').checked;
   const rs = (sceneInfo ? sceneInfo.radius : 1) * 0.025;
@@ -1023,7 +1104,7 @@ function updateMarkers() {
   lightObj.visible = targetObj.visible = beam.visible = show;
   beam.geometry.setFromPoints([lightObj.position, targetObj.position]);
   lightObj.material.color.set($('lcol').value);
-  tc.getHelper().visible = show && !!tc.object; tc.enabled = show && !!tc.object;
+  tc.getHelper().visible = show && !!tc.object && !gizmosHidden; tc.enabled = show && !!tc.object && !gizmosHidden;
 }
 function lightFromCamera() {
   const off = new THREE.Vector3().subVectors(camera.position, controls.target);
@@ -1055,27 +1136,6 @@ $('lmarkers').addEventListener('change', updateMarkers);
 function showVals() { $('lintv').textContent = (+$('lint').value / 100).toFixed(1); $('lambv').textContent = $('lamb').value + '%';
   $('lconev').textContent = $('lcone').value + '°'; $('lsoftv').textContent = $('lsoft').value + '%'; }
 showVals();
-beforeShow = mesh => { if ($('lighton').checked && litVer.get(mesh) !== lightVersion) relight(mesh); };
-function relightTick(now) {
-  if (relightDirty && meshes[cur] && (relightForce || now - lastRelight >= 120)) {
-    relightDirty = false; relightForce = false; lastRelight = now;
-    relight(meshes[cur]);
-    for (const L of layers) if (L.visible) relight(L.mesh);
-    return;
-  }
-  // pre-iluminar en segundo plano el resto de fotogramas con la luz actual (sin arrastrar el manipulador)
-  if (!$('lighton').checked || meshes.length < 2 || tc.dragging || relightDirty) return;
-  for (let k = 1; k < meshes.length; k++) {
-    const m = meshes[(cur + dir * k + meshes.length * 2) % meshes.length];
-    if (litVer.get(m) !== lightVersion) {
-      relight(m);
-      const done = meshes.filter(x => litVer.get(x) === lightVersion).length;
-      $('progress').textContent = done < meshes.length ? `Lighting frames ${done}/${meshes.length}…` : `${meshes.length} frames lit`;
-      return;
-    }
-  }
-}
-
 // =====================================================================
 // CAPAS: splats añadidos sobre la escena base (p. ej. un sujeto en un escenario), colocables con un gizmo propio
 // =====================================================================
@@ -1087,26 +1147,34 @@ ltc.addEventListener('dragging-changed', e => { controls.enabled = !e.value; if 
 ltc.addEventListener('objectChange', () => { if (ltc.mode === 'scale') { const g = ltc.object, v = g.scale; const k = (v.x + v.y + v.z) / 3; v.set(k, k, k); } requestRelight(); });
 function setLayerMode(m) { ltc.setMode(m); for (const [id, x] of [['lmove', 'translate'], ['lrot', 'rotate'], ['lscale', 'scale']]) $(id).classList.toggle('on', x === m); }
 $('lmove').onclick = () => setLayerMode('translate'); $('lrot').onclick = () => setLayerMode('rotate'); $('lscale').onclick = () => setLayerMode('scale');
+const baseLayer = { isBase: true, group: baseGroup, visible: true, get name() { return 'Base · ' + ((names[0] || 'scene').split(' · ')[0]); } };
 function selectLayer(L) {
   selLayer = L; if (L && L.visible) ltc.attach(L.group); else ltc.detach();
-  ltc.getHelper().visible = !!(L && L.visible);
+  ltc.getHelper().visible = !!(L && L.visible) && !gizmosHidden; ltc.enabled = !gizmosHidden;
   renderLayers();
 }
+function setGizmosHidden(h) {
+  gizmosHidden = h; $('hidegiz').classList.toggle('on', h); $('hidegiz').textContent = h ? 'Show gizmos' : 'Hide gizmos';
+  selectLayer(selLayer); updateMarkers();
+}
+$('hidegiz').onclick = () => setGizmosHidden(!gizmosHidden);
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'g' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') setGizmosHidden(!gizmosHidden); });
 function renderLayers() {
   const box = $('layerlist'); box.innerHTML = '';
-  for (const L of layers) {
+  for (const L of [baseLayer, ...layers]) {
+    if (L.isBase && !meshes.length) continue;
     const d = document.createElement('div'); d.className = 'ly' + (L === selLayer ? ' sel' : '');
     const n = document.createElement('span'); n.className = 'n'; n.textContent = L.name; n.title = 'Select to move it';
     n.onclick = () => selectLayer(L === selLayer ? null : L);
     const eye = document.createElement('button'); eye.textContent = L.visible ? '👁' : '—'; eye.title = 'Show / hide';
     eye.onclick = () => { L.visible = !L.visible; L.group.visible = L.visible; if (L === selLayer) selectLayer(L); else renderLayers(); requestRelight(true); };
     const rs = document.createElement('button'); rs.textContent = '⟲'; rs.title = 'Reset its placement';
-    rs.onclick = () => { placeLayer(L); requestRelight(true); };
+    rs.onclick = () => { if (L.isBase) { baseGroup.position.set(0, 0, 0); baseGroup.quaternion.identity(); baseGroup.scale.setScalar(1); } else placeLayer(L); requestRelight(true); };
     const del = document.createElement('button'); del.textContent = '✕'; del.title = 'Remove';
     del.onclick = () => { if (selLayer === L) selectLayer(null); holder.remove(L.group); L.mesh.dispose?.(); layers.splice(layers.indexOf(L), 1); renderLayers(); };
-    d.append(n, eye, rs, del); box.append(d);
+    if (L.isBase) d.append(n, eye, rs); else d.append(n, eye, rs, del); box.append(d);
   }
-  if (!layers.length) box.innerHTML = '<div class="info">No layers yet.</div>';
+  if (!layers.length && !meshes.length) box.innerHTML = '<div class="info">No layers yet.</div>';
 }
 // coloca la capa centrada en la escena base, con los ejes del propio archivo (misma convención que la base; se ajusta con el gizmo)
 function placeLayer(L) {
@@ -1120,7 +1188,8 @@ async function addLayer(src) {
   $('layerbox').open = true;
   $('progress').textContent = `Adding ${src.name}…`;
   try {
-    const buf = await src.get();
+    let buf = await src.get();
+    if (!$('shcol').checked && /\.ply$/i.test(src.name)) buf = stripSH(buf);
     const pts = readXYZO(buf);
     const mesh = new SplatMesh({ fileBytes: buf, fileName: src.name }); await mesh.initialized;
     const info = (pts && pts.length > 50 ? analyse(pts) : analyseMesh(mesh)) || { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
@@ -1138,14 +1207,14 @@ let prevT = performance.now();
 frameCamera();
 applyLens();
 renderer.setAnimationLoop(now => {
-  if (playing) { acc += now - lastT; const dt = 1000 / +$('fps').value;
+  if (playing) { const dt = 1000 / +$('fps').value; acc = Math.min(acc + now - lastT, dt * 2);
     while (acc >= dt) { acc -= dt; let n = cur + dir;
       if (n >= meshes.length || n < 0) {
         if ($('pingpong').checked) { dir = -dir; n = cur + dir; }
         else if ($('loop').checked) n = dir > 0 ? 0 : meshes.length - 1;
         else { stop(); break; } }
       show(n); } }
-  lastT = now; fly((now - prevT) / 1000); prevT = now; relightTick(now);
+  lastT = now; fly((now - prevT) / 1000); prevT = now; pumpLight();
   controls.update(); renderer.render(scene, camera);
 });
 </script>
