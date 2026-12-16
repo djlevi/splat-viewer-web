@@ -4,7 +4,7 @@ Browser viewer for 3D Gaussian Splatting files and frame sequences (4D / volumet
 
 Runs entirely in the browser: files are read on the device and never uploaded. Rendering uses [Spark](https://sparkjs.dev) on top of three.js.
 
-**Formats:** PLY (3DGS), SPZ, SPLAT, KSPLAT, SOG, RAD (Spark streamed LoD).
+**Formats:** PLY (3DGS), SPZ, SPLAT, KSPLAT, SOG, RAD (Spark streamed LoD), and 4D Gaussian splat timelines in the `.trigsbin` format of [Open4DGS](https://open4dgs.asunemlabs.com/).
 
 ## Usage
 - **Open folder…** (any browser; Chrome/Edge use the File System Access API, Safari/Firefox a folder upload picker): browse a folder on your disk from the side panel. Click a file to view it, or **Load folder as sequence** to play every frame in it (sorted by name).
@@ -21,6 +21,12 @@ Runs entirely in the browser: files are read on the device and never uploaded. R
 
 ## Large files
 Files over 256 MB load progressively: a quick preview (a uniform 1-in-N sample of the splats, streamed from disk in a couple of seconds) appears first, then the full file is streamed and a level-of-detail tree is built in a background worker, so only the splats needed for the current view are drawn. A 2.2 GB / 10M-splat PLY shows its preview in about a second and full detail in under half a minute on a recent Mac. *Detail* sets the LoD splat budget. `.rad` files (Spark's streamed LoD format) load coarse-to-fine when served over HTTP.
+
+## 4D sequences (.trigsbin)
+A `.trigsbin` file stores how each splat moves, not one file per frame. The viewer computes every frame on the fly in background workers (the TRiGS motion model: per-splat SE(3) motion with quadratic Bézier coefficients and a Gaussian temporal opacity window, as described in the [TRiGS paper](https://arxiv.org/abs/2604.00538)), so a 300 MB file plays as a full sequence without unpacking it to disk. This is an independent implementation from the published equations and the open (MIT) file format; it does not include code from the AGPL-licensed trainer. Colour uses the base (view-independent) term only. Sample sequences are available on the Open4DGS site; they require attribution.
+
+## Layers
+Use *Layers → Add splat…* (or Shift+click a file in the folder list) to place another splat on top of the current scene — for example a subject from a 4D sequence inside a scanned set. Select a layer and use the gizmo to move, rotate or scale it; the spotlight lights layers too.
 
 ## Lens and lighting
 - **Lens / depth of field:** focal length (14–200 mm, full-frame field of view), aperture f/1.2–f/22 and focus distance for real bokeh. Click-to-focus (🎯 or Alt+click), or let focus follow the orbit point. Set the scene scale (metres per unit) for physically plausible blur.

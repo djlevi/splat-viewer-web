@@ -5,12 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Splat Viewer</title>
 <meta name="theme-color" content="#111317">
-<meta name="description" content="Gaussian Splat viewer (PLY, SPZ, SPLAT, KSPLAT, SOG, RAD) and 4D frame sequences in the browser.">
+<meta name="description" content="Gaussian Splat viewer (PLY, SPZ, SPLAT, KSPLAT, SOG, RAD), 4D frame sequences and Open4DGS .trigsbin in the browser.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-
 <style>
   :root { --bg:#111317; --panel:#1b1e24; --text:#e6e8ec; --muted:#9aa1ad; --accent:#5b9dff; --border:#2c313a; --hover:#242833; }
   * { box-sizing:border-box; }
@@ -60,6 +59,9 @@
   #fx button.on { border-color:var(--accent); color:var(--accent); }
   #fx input[type=color] { width:36px; height:24px; border:none; background:none; padding:0; }
   .picking canvas { cursor:crosshair !important; }
+  #layerlist .ly { display:flex; gap:4px; align-items:center; margin:4px 0; }
+  #layerlist .ly .n { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+  #layerlist .ly.sel .n { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -76,7 +78,7 @@
       <button id="loaddir" class="primary" disabled>Load folder as sequence</button>
       <button id="pickdir">Open folder…</button>
       <input id="dirinput" type="file" webkitdirectory multiple>
-      <label class="btn" style="text-align:center">Open files…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.rad" multiple></label>
+      <label class="btn" style="text-align:center">Open files…<input id="files" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.rad,.trigsbin" multiple></label>
     </div>
   </aside>
 
@@ -96,7 +98,7 @@
     <button id="center" title="Orbit around the scene centre (C)">Centre</button>
     <button id="reset" title="Frame the scene (F)">Frame</button>
     <button id="helpbtn">?</button>
-    <span id="appver" class="muted" title="App version">v9</span>
+    <span id="appver" class="muted" title="App version">v10</span>
   </div>
 
   <div id="view">
@@ -124,13 +126,20 @@
         <div class="row"><span>Color</span><input id="lcol" type="color" value="#fff1d6"><label class="muted"><input type="checkbox" id="lmarkers" checked> show light</label></div>
         <div class="info" id="lightinfo">Drag the gizmo arrows to move the light, its target, or both.</div>
       </details>
+      <details id="layerbox">
+        <summary>🧩 Layers</summary>
+        <div class="row"><label class="btn" title="Add a splat on top of the current scene (e.g. a subject on a set). Shift+click a file in the folder list does the same.">＋ Add splat…<input id="addlayer" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.rad"></label></div>
+        <div class="row"><span>Gizmo</span><button id="lmove" class="on" title="Move">Move</button><button id="lrot" title="Rotate">Rotate</button><button id="lscale" title="Scale (uniform)">Scale</button></div>
+        <div id="layerlist"></div>
+        <div class="info" id="layerinfo">The main scene (or 4D sequence) stays as the base; added splats can be moved, rotated and scaled with the gizmo.</div>
+      </details>
     </div>
     <div id="msg"><div><b>Gaussian Splat Viewer</b><br><span class="muted">Browse on the left.
       Click a file to view it; in a folder of frames press “Load folder as sequence”.</span></div></div>
     <div id="help">
       <b>Mouse / trackpad</b><br>Left: orbit · Right: look around · Middle, Shift+left or two fingers: pan · Wheel/pinch: zoom to cursor · Double-click: orbit that point<br><br>
       <b>Move (game style)</b><br>W A S D or arrows: forward / strafe relative to the current view · Q / E: down / up relative to the view · Shift: fast<br><br>
-      <b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
+      <b>Layers</b><br>Shift+click a file in the list to add it on top of the scene, then drag the gizmo to place it<br><br><b>Keyboard</b><br>C: orbit scene centre · F: frame · Alt+click: focus that point · Space: play/pause · , and .: step frame (Shift: ±10) · Home/End · L: loop
     </div>
   </div>
 
@@ -142,7 +151,7 @@
     <button id="last" title="Last">⏭</button>
     <input id="scrub" type="range" min="0" max="0" value="0">
     <span id="frameinfo" class="muted">— / —</span>
-    <label class="muted">FPS <select id="fps"><option>6</option><option selected>12</option><option>25</option><option>30</option></select></label>
+    <label class="muted">FPS <select id="fps"><option>6</option><option selected>12</option><option>24</option><option>25</option><option>30</option><option>60</option></select></label>
     <label class="muted"><input id="loop" type="checkbox" checked> Loop</label>
     <label class="muted"><input id="pingpong" type="checkbox"> Ping-pong</label>
   </div>
@@ -159,7 +168,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+import { SparkRenderer, SplatMesh, PackedSplats } from '@sparkjsdev/spark';
 
 const $ = id => document.getElementById(id);
 const SERVER = location.protocol.startsWith('http');
@@ -288,13 +297,17 @@ let beforeShow = null;
 const lightCache = new Map();   // mesh -> {N, c, n, r} geometría para iluminar (máx. 4 en memoria)
 const baseStore = new WeakMap(); // mesh -> color original empaquetado (siempre, 4 B/splat)
 const litVer = new WeakMap();    // mesh -> versión de luz con la que está iluminado (-1 = original)
-function clearAll() { for (const m of meshes) { holder.remove(m); m.dispose?.(); } meshes = []; names = []; lightCache.clear(); }
+function clearAll() { stopDyn(); for (const m of new Set(meshes)) { holder.remove(m); m.dispose?.(); } meshes = []; names = []; lightCache.clear(); }
 function show(i) {
   if (!meshes.length) return;
   i = Math.max(0, Math.min(meshes.length - 1, i));
-  beforeShow?.(meshes[i]);   // con foco: iluminar antes de mostrar, para que nunca aparezca sin luz
-  if (meshes[cur] && cur !== i) meshes[cur].visible = false;
-  cur = i; meshes[cur].visible = true;
+  if (dyn) {   // .trigsbin: una sola malla; el fotograma se calcula en el worker
+    cur = i; requestDyn(i * dyn.every);
+  } else {
+    beforeShow?.(meshes[i]);   // con foco: iluminar antes de mostrar, para que nunca aparezca sin luz
+    if (meshes[cur] && cur !== i) meshes[cur].visible = false;
+    cur = i; meshes[cur].visible = true;
+  }
   $('scrub').value = cur;
   $('frameinfo').textContent = `${cur + 1} / ${meshes.length} · ${names[cur]}`;
 }
@@ -368,6 +381,8 @@ function analyseMesh(mesh) {
 
 async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
   const token = ++loadToken; stop(); clearAll(); sceneInfo = null; $('msg').style.display = 'none';
+  const tb = srcs.find(s => /\.trigsbin$/i.test(s.name));
+  if (tb) { try { await loadTrigs(tb, token); } catch (e) { console.error(e); $('progress').textContent = `Error in ${tb.name}: ${e.message}`; } return; }
   const max = +$('maxframes').value;
   if (srcs.length > max) srcs = srcs.slice(0, max);
   const single = srcs.length === 1;
@@ -421,9 +436,218 @@ async function loadSources(srcs) { // [{name, size, get, openStream, url?}]
     (srcs.length === 1 && (srcs[0].size || 0) >= BIG ? ` · ${fmtMB(srcs[0].size)} with level of detail` : '');
 }
 
+// ---------- secuencias 4D .trigsbin (Open4DGS / TRiGS) ----------
+// El archivo guarda el movimiento de cada splat, no los fotogramas: cada fotograma se calcula al vuelo en un worker
+// (modelo SE(3) con curvas de Bézier cuadráticas y opacidad temporal gaussiana, según el artículo TRiGS) y se vuelca a una única malla.
+function trigsWorker() {
+  const LUT = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) { const e = h >> 10 & 31, m = h & 1023;
+    const v = e === 0 ? m / 1024 * 6.103515625e-5 : e === 31 ? (m ? NaN : Infinity) : Math.pow(2, e - 15) * (1 + m / 1024); LUT[h] = h >> 15 ? -v : v; }
+  const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+  const toHalf = f => { f32[0] = f; const b = u32[0], s = b >>> 31 << 15, ex = b >>> 23 & 255, fr = b & 8388607;
+    if (ex === 255) return s | (fr ? 32767 : 31744); const ne = ex - 112; if (ne >= 31) return s | 31744;
+    if (ne <= 0) return ne < -10 ? s : s | (fr | 8388608) >> (14 - ne); return s | ne << 10 | fr >> 13; };
+  const C0 = 0.28209479177387814, LN0 = -12, LNK = 254 / 21;
+  const u8 = v => v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
+  const lnq = l => l < -30 ? 0 : Math.min(255, Math.max(1, Math.round((l - LN0) * LNK) + 1));
+  let groups = [], gstatic = null, fps = 60, total = 0, th = 0, R = 4, out = null;
+  function tens(T) {   // T: { nombre: { dtype, buf } } (filas ya repartidas entre workers)
+    const o = {};
+    for (const k in T || {}) { const { dtype, buf } = T[k];
+      if (dtype === 'float32') o[k] = new Float32Array(buf);
+      else if (dtype === 'float16') { const h = new Uint16Array(buf), f = new Float32Array(h.length); for (let i = 0; i < h.length; i++) f[i] = LUT[h[i]]; o[k] = f; }
+      else if (dtype === 'uint8') o[k] = new Uint8Array(buf);
+      else o[k] = new Int32Array(buf); }
+    o.count = o.means ? o.means.length / 3 : 0; return o;
+  }
+  const BK = 8;   // tamaño (en fotogramas) de los tramos del índice temporal
+  function buildIndex(c) {   // por cada tramo de BK fotogramas, las filas cuya ventana temporal lo toca
+    const d = c.dyn, N = d.count; if (!N) return;
+    const nb = Math.ceil((c.core1 - c.core0) / BK) + 1, lo = new Int32Array(N), hi = new Int32Array(N), cnt = new Int32Array(nb + 1);
+    for (let i = 0; i < N; i++) {
+      if (d.is_static && d.is_static[i] > 0.5) { lo[i] = 0; hi[i] = nb - 1; }
+      else { const s = Math.max(Math.exp(d.log_durations[i]), 1e-6), mu = d.times[i];
+        const f0 = (mu - R * s - c.t0) * fps + c.f0, f1 = (mu + R * s - c.t0) * fps + c.f0;
+        lo[i] = Math.max(0, Math.floor((f0 - c.core0) / BK)); hi[i] = Math.min(nb - 1, Math.floor((f1 - c.core0) / BK)); }
+      for (let b = lo[i]; b <= hi[i]; b++) cnt[b + 1]++;
+    }
+    for (let b = 0; b < nb; b++) cnt[b + 1] += cnt[b];
+    const rows = new Int32Array(cnt[nb]), pos = cnt.slice(0, nb);
+    for (let i = 0; i < N; i++) for (let b = lo[i]; b <= hi[i]; b++) rows[pos[b]++] = i;
+    c.idx = { cnt, rows };
+  }
+  const STAT = ['means', 'scales', 'quats', 'opacities', 'sh0'];
+  const DYN = [...STAT, 'times', 'log_durations', 'anchors', 'zeta_base_r', 'zeta_base_t', 'zeta_c0_r', 'zeta_c0_t', 'zeta_c1_r', 'zeta_c1_t', 'zeta_c2_r', 'zeta_c2_t', 'is_static'];
+  function emit(k, x, y, z, ls, i3, qw, qx, qy, qz, a, sh) {
+    const n = Math.hypot(qw, qx, qy, qz) || 1; if (qw < 0) { qw = -qw; qx = -qx; qy = -qy; qz = -qz; }
+    qw /= n; qx /= n; qy /= n; qz /= n;
+    const theta = 2 * Math.acos(Math.min(1, qw)), xn = Math.hypot(qx, qy, qz);
+    let ax = 1, ay = 0, az = 0; if (xn >= 1e-6) { ax = qx / xn; ay = qy / xn; az = qz / xn; }
+    const sum = Math.abs(ax) + Math.abs(ay) + Math.abs(az); let px = ax / sum, py = ay / sum;
+    if (az < 0) { const t = px; px = (1 - Math.abs(py)) * (px >= 0 ? 1 : -1); py = (1 - Math.abs(t)) * (py >= 0 ? 1 : -1); }
+    const qu = Math.round((px * 0.5 + 0.5) * 255), qv = Math.round((py * 0.5 + 0.5) * 255), qa = Math.round(theta * 255 / Math.PI);
+    const j = k * 4;
+    out[j] = (u8(0.5 + C0 * sh[i3]) | u8(0.5 + C0 * sh[i3 + 1]) << 8 | u8(0.5 + C0 * sh[i3 + 2]) << 16 | u8(a) << 24) >>> 0;
+    out[j + 1] = (toHalf(x) | toHalf(y) << 16) >>> 0;
+    out[j + 2] = (toHalf(z) | qu << 16 | qv << 24) >>> 0;
+    out[j + 3] = (lnq(ls[i3]) | lnq(ls[i3 + 1]) << 8 | lnq(ls[i3 + 2]) << 16 | qa << 24) >>> 0;
+  }
+  function addStatic(g, k) {
+    const { means: M, scales: S, quats: Q, opacities: O, sh0: H } = g;
+    for (let i = 0; i < g.count; i++) { const a = 1 / (1 + Math.exp(-O[i])); if (a < 0.004) continue;
+      const i3 = i * 3, i4 = i * 4; emit(k++, M[i3], M[i3 + 1], M[i3 + 2], S, i3, Q[i4], Q[i4 + 1], Q[i4 + 2], Q[i4 + 3], a, H); }
+    return k;
+  }
+  function frame(gf) {
+    let k = 0;
+    for (const c of groups) {
+      if (gf < c.core0 || gf >= c.core1) continue;
+      const t = c.t0 + (gf - c.f0) / fps, d = c.dyn;
+      if (d.count) {
+        const { means: M, scales: S, quats: Q, opacities: O, sh0: H, times: MU, log_durations: LD, anchors: A, is_static: ST } = d;
+        const bt = d.zeta_base_t, br = d.zeta_base_r, t0 = d.zeta_c0_t, t1 = d.zeta_c1_t, t2 = d.zeta_c2_t, r0 = d.zeta_c0_r, r1 = d.zeta_c1_r, r2 = d.zeta_c2_r;
+        const b = Math.min(c.idx.cnt.length - 2, Math.max(0, Math.floor((gf - c.core0) / BK))), rows = c.idx.rows;
+        for (let r = c.idx.cnt[b], rEnd = c.idx.cnt[b + 1]; r < rEnd; r++) {
+          const i = rows[r], i3 = i * 3, i4 = i * 4, isS = ST && ST[i] > 0.5;
+          const s = Math.max(Math.exp(LD[i]), 1e-6), dt = t - MU[i];
+          if (!isS && Math.abs(dt) > R * s) continue;
+          let gam = 1;
+          if (!isS) { gam = Math.exp(-0.5 * (dt / s) ** 2); if (th > 0) gam = Math.max(0, (gam - th) / (1 - th)); }
+          const a = gam / (1 + Math.exp(-O[i])); if (a < 0.004) continue;
+          let q0w = Q[i4], q0x = Q[i4 + 1], q0y = Q[i4 + 2], q0z = Q[i4 + 3];
+          if (isS) { emit(k++, M[i3], M[i3 + 1], M[i3 + 2], S, i3, q0w, q0x, q0y, q0z, a, H); continue; }
+          // curva local: tau en la ventana [mu-2s, mu+2s], Bézier cuadrática sobre los coeficientes de giro (w) y traslación (v)
+          const tau = Math.min(1, Math.max(0, (dt + 2 * s) / (4 * s))), b0 = (1 - tau) ** 2, b1 = 2 * (1 - tau) * tau, b2 = tau * tau;
+          const vx = bt[i3] + b0 * t0[i3] + b1 * t1[i3] + b2 * t2[i3], vy = bt[i3 + 1] + b0 * t0[i3 + 1] + b1 * t1[i3 + 1] + b2 * t2[i3 + 1], vz = bt[i3 + 2] + b0 * t0[i3 + 2] + b1 * t1[i3 + 2] + b2 * t2[i3 + 2];
+          const wx = br[i3] + b0 * r0[i3] + b1 * r1[i3] + b2 * r2[i3], wy = br[i3 + 1] + b0 * r0[i3 + 1] + b1 * r1[i3 + 1] + b2 * r2[i3 + 1], wz = br[i3 + 2] + b0 * r0[i3 + 2] + b1 * r1[i3 + 2] + b2 * r2[i3 + 2];
+          // eje de giro que pasa por el ancla: punto del eje (componente del ancla perpendicular a w) y traslación a lo largo de w
+          const ww = wx * wx + wy * wy + wz * wz;
+          let cx = A[i3], cy = A[i3 + 1], cz = A[i3 + 2], px = vx, py = vy, pz = vz;
+          if (ww >= 1e-8) { const ka = (cx * wx + cy * wy + cz * wz) / ww, kv = (vx * wx + vy * wy + vz * wz) / ww;
+            cx -= ka * wx; cy -= ka * wy; cz -= ka * wz; px = kv * wx; py = kv * wy; pz = kv * wz; }
+          // exponencial de SE(3) del giro/desplazamiento acumulado en dt
+          const rx = px * dt, ry = py * dt, rz = pz * dt, ox = wx * dt, oy = wy * dt, oz = wz * dt;
+          const t2s = ox * ox + oy * oy + oz * oz, ang = Math.sqrt(t2s), small = t2s < 1e-8;
+          const qw = small ? 1 - t2s / 8 : Math.cos(ang / 2), qf = small ? 0.5 - t2s / 48 : Math.sin(ang / 2) / ang;
+          let qx = ox * qf, qy = oy * qf, qz = oz * qf; const qn = Math.hypot(qw, qx, qy, qz); const Qw = qw / qn; qx /= qn; qy /= qn; qz /= qn;
+          const B = small ? 0.5 - t2s / 24 : (1 - Math.cos(ang)) / t2s, Cc = small ? 1 / 6 - t2s / 120 : (ang - Math.sin(ang)) / (t2s * ang);
+          const ax1 = oy * rz - oz * ry, ay1 = oz * rx - ox * rz, az1 = ox * ry - oy * rx;
+          const ax2 = oy * az1 - oz * ay1, ay2 = oz * ax1 - ox * az1, az2 = ox * ay1 - oy * ax1;
+          const tx = rx + B * ax1 + Cc * ax2, ty = ry + B * ay1 + Cc * ay2, tz = rz + B * az1 + Cc * az2;
+          // posición: girar (media - punto del eje) y volver a sumar
+          const ux = M[i3] - cx, uy = M[i3 + 1] - cy, uz = M[i3 + 2] - cz;
+          const sx = 2 * (qy * uz - qz * uy), sy = 2 * (qz * ux - qx * uz), sz = 2 * (qx * uy - qy * ux);
+          const X = ux + Qw * sx + (qy * sz - qz * sy) + cx + tx, Y = uy + Qw * sy + (qz * sx - qx * sz) + cy + ty, Z = uz + Qw * sz + (qx * sy - qy * sx) + cz + tz;
+          // orientación: q_rel * q0
+          const n0 = Math.hypot(q0w, q0x, q0y, q0z) || 1; q0w /= n0; q0x /= n0; q0y /= n0; q0z /= n0;
+          emit(k++, X, Y, Z, S, i3,
+            Qw * q0w - qx * q0x - qy * q0y - qz * q0z, Qw * q0x + qx * q0w + qy * q0z - qz * q0y,
+            Qw * q0y - qx * q0z + qy * q0w + qz * q0x, Qw * q0z + qx * q0y - qy * q0x + qz * q0w, a, H);
+        }
+      }
+      if (c.stat.count) k = addStatic(c.stat, k);
+      break;
+    }
+    if (gstatic?.count) k = addStatic(gstatic, k);
+    return k;
+  }
+  onmessage = ({ data }) => {
+    if (data.init) {
+      const I = data.init; fps = I.fps; total = I.total; th = I.th; R = th > 0 ? Math.sqrt(-2 * Math.log(th)) : 4;
+      gstatic = tens(I.gstatic);
+      groups = I.groups.map(c => ({ ...c, dyn: tens(c.dyn), stat: tens(c.stat) }));
+      for (const c of groups) buildIndex(c);
+      const cap = Math.max(...groups.map(g => g.dyn.count + g.stat.count), 0) + (gstatic.count || 0);
+      out = new Uint32Array(Math.max(1, cap) * 4);
+      postMessage({ ready: true });
+    } else if (data.frame != null) {
+      const t0 = performance.now(), n = frame(data.frame);
+      const packed = out.slice(0, n * 4); postMessage({ frame: data.frame, n, ms: performance.now() - t0, packed }, [packed.buffer]);
+    }
+  };
+}
+let dyn = null;   // secuencia .trigsbin activa: { workers, mesh, every, want, busy, shown }
+function stopDyn() { if (dyn) { dyn.workers.forEach(w => w.terminate()); dyn = null; } }
+// lee la cabecera y el manifiesto (formato abierto, MIT) y reparte las filas de cada tensor entre W workers
+function splitTrigs(buf, W) {
+  const dv = new DataView(buf);
+  if (new TextDecoder().decode(new Uint8Array(buf, 0, 8)) !== 'TRIGSBIN') throw new Error('Not a .trigsbin file');
+  const moff = Number(dv.getBigUint64(16, true)), mlen = Number(dv.getBigUint64(24, true)), poff = Number(dv.getBigUint64(32, true));
+  const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, moff, mlen)).replace(/[\0\s]+$/, ''));
+  const sem = man.semantics || {};
+  const NEED = ['means', 'scales', 'quats', 'opacities', 'sh0', 'times', 'log_durations', 'anchors', 'zeta_base_r', 'zeta_base_t',
+    'zeta_c0_r', 'zeta_c0_t', 'zeta_c1_r', 'zeta_c1_t', 'zeta_c2_r', 'zeta_c2_t', 'is_static'];
+  const part = (desc, w) => { const T = desc?.tensors || {}, o = {}; const N = desc?.count ?? T.means?.shape?.[0] ?? 0; if (!N) return o;
+    const a = Math.floor(N * w / W), b = Math.floor(N * (w + 1) / W);
+    for (const k of NEED) { const t = T[k]; if (!t || !t.shape[0]) continue; const rb = t.byteLength / t.shape[0];
+      o[k] = { dtype: t.dtype, buf: buf.slice(poff + t.byteOffset + a * rb, poff + t.byteOffset + b * rb) }; }
+    return o; };
+  const inits = [];
+  for (let w = 0; w < W; w++) inits.push({
+    fps: +man.timeline.frameRate || 30, total: +man.timeline.totalFrames || 1,
+    th: sem.temporalOpacityMode === 'smooth_cull_renormalized' ? +(sem.temporalCullThreshold ?? 0.05) : 0,
+    gstatic: part(man.static, w),
+    groups: man.clips.map(c => ({ core0: c.global.coreFrameStart, core1: c.global.coreFrameEndExclusive, f0: c.global.frameStart,
+      t0: c.local?.timeStart ?? 0, dyn: part(c.dynamic, w), stat: part(c.static, w) })) });
+  const cap = Math.max(0, ...man.clips.map(c => (c.dynamic?.count || 0) + (c.static?.count || 0))) + (man.static?.count || 0);
+  const splats = man.clips.reduce((s, c) => s + (c.dynamic?.count || 0) + (c.static?.count || 0), man.static?.count || 0);
+  return { inits, meta: { fps: inits[0].fps, total: inits[0].total, cap, splats } };
+}
+async function loadTrigs(src, token) {
+  $('progress').textContent = `Reading ${src.name} (${fmtMB(src.size || 0)})…`;
+  let buf = await src.get(); if (token !== loadToken) return;
+  const W = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
+  const { inits, meta } = splitTrigs(buf, W); buf = null;
+  $('progress').textContent = `Indexing ${meta.splats.toLocaleString('en')} moving splats on ${W} threads…`;
+  const url = URL.createObjectURL(new Blob(['(' + trigsWorker.toString() + ')()'], { type: 'text/javascript' }));
+  const workers = inits.map(() => new Worker(url)); URL.revokeObjectURL(url);
+  await Promise.all(workers.map((wk, i) => new Promise((res, rej) => {
+    wk.onmessage = e => e.data.ready ? res() : null; wk.onerror = e => rej(new Error(e.message));
+    const I = inits[i], tr = [];
+    const add = T => { for (const k in T) tr.push(T[k].buf); };
+    add(I.gstatic); for (const g of I.groups) { add(g.dyn); add(g.stat); }
+    wk.postMessage({ init: I }, tr); })));
+  if (token !== loadToken) { workers.forEach(w => w.terminate()); return; }
+  const cap = Math.ceil(Math.max(1, meta.cap) / 2048) * 2048;
+  const ps = new PackedSplats({ packedArray: new Uint32Array(cap * 4), numSplats: 0 });
+  const mesh = new SplatMesh({ packedSplats: ps }); await mesh.initialized;
+  const every = +$('every').value || 1, n = Math.ceil(meta.total / every);
+  dyn = { workers, mesh, every, want: 0, busy: false, shown: -1, first: true, parts: [], got: 0, ms: 0 };
+  const onPart = (w, data) => {
+    if (!dyn || dyn.workers !== workers) return;
+    dyn.parts[w] = data; dyn.ms = Math.max(dyn.ms, data.ms);
+    if (++dyn.got < workers.length) return;
+    let k = 0; const arr = ps.packedArray;
+    for (const p of dyn.parts) { arr.set(p.packed, k * 4); k += p.n; }
+    arr.fill(0, k * 4, Math.max(k, ps.numSplats) * 4); ps.numSplats = k;
+    ps.needsUpdate = true; mesh.updateVersion?.();
+    lightCache.delete(mesh); baseStore.delete(mesh); litVer.delete(mesh);   // geometría nueva: la luz se recalcula
+    if ($('lighton').checked) relight(mesh);
+    dyn.busy = false; dyn.shown = data.frame;
+    if (dyn.first) { dyn.first = false; sceneInfo = analyseMesh(mesh) || { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+      mesh.visible = true; applyOrientation(); }
+    if (!playing) $('progress').textContent = `${k.toLocaleString('en')} splats · frame computed in ${Math.round(dyn.ms)} ms (${workers.length} threads)`;
+    if (dyn.want !== dyn.shown) requestDyn(dyn.want);
+  };
+  workers.forEach((wk, i) => { wk.onmessage = e => { if (e.data.frame != null) onPart(i, e.data); }; });
+  holder.add(mesh); mesh.visible = false;
+  meshes = new Array(n).fill(mesh); names = Array.from({ length: n }, (_, i) => `${src.name} · ${i * every}/${meta.total}`);
+  $('scrub').max = n - 1;
+  const want = Math.round(meta.fps / every), opt = [...$('fps').options].map(o => +o.value).filter(v => v <= want).pop();
+  if (opt) $('fps').value = String(opt);
+  cur = 0; show(0);
+  $('progress').textContent = `${src.name}: ${meta.total} frames @ ${meta.fps} fps, ${meta.splats.toLocaleString('en')} moving splats · computed on the fly`;
+}
+function requestDyn(gf) {
+  if (!dyn) return; dyn.want = gf;
+  if (dyn.busy || gf === dyn.shown) return;
+  dyn.busy = true; dyn.got = 0; dyn.ms = 0; dyn.parts = [];
+  for (const w of dyn.workers) w.postMessage({ frame: gf });
+}
+
 // ---------- navegador de carpetas ----------
 // Dos orígenes: servidor local (servidor_visor.py) o carpeta elegida en el navegador (File System Access, Chrome/Edge).
-const EXT = /\.(ply|spz|splat|ksplat|sog|rad)$/i;
+const EXT = /\.(ply|spz|splat|ksplat|sog|rad|trigsbin)$/i;
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const serverBackend = {
   rootName: 'servidor',
@@ -487,7 +711,8 @@ async function navigate(parts) {
   if (parts.length) { const up = item('⬆︎', '..', ''); up.onclick = () => navigate(parts.slice(0, -1)); L.append(up); }
   for (const d of curListing.dirs) { const it = item('📁', d.name, d.count ? `${d.count} ${d.count === 1 ? 'file' : 'files'}` : ''); it.onclick = () => navigate([...parts, d.name]); L.append(it); }
   for (const f of curListing.files) { const it = item('🔹', f.name, (f.size / 1048576).toFixed(1) + ' MB');
-    it.onclick = () => { [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
+    it.onclick = e => { if (e.shiftKey && !/\.trigsbin$/i.test(f.name)) { addLayer(backend.getter(parts, f.name, f.size)); return; }
+      [...L.children].forEach(c => c.classList.remove('sel')); it.classList.add('sel');
       loadSources([backend.getter(parts, f.name, f.size)]); };
     L.append(it); }
   $('loaddir').disabled = curListing.files.length < 1;
@@ -809,7 +1034,7 @@ function lightFromCamera() {
   updateMarkers(); requestRelight(true);
 }
 $('lighton').addEventListener('change', () => {
-  if (!$('lighton').checked) for (const m of meshes) restoreMesh(m);
+  if (!$('lighton').checked) for (const m of [...new Set(meshes), ...layers.map(L => L.mesh)]) restoreMesh(m);
   if ($('lighton').checked && !lightObj.userData.placed) { lightObj.userData.placed = true; lightFromCamera(); }
   if ($('lighton').checked && !tc.object) gizmo('light');
   updateMarkers(); requestRelight(true);
@@ -835,6 +1060,7 @@ function relightTick(now) {
   if (relightDirty && meshes[cur] && (relightForce || now - lastRelight >= 120)) {
     relightDirty = false; relightForce = false; lastRelight = now;
     relight(meshes[cur]);
+    for (const L of layers) if (L.visible) relight(L.mesh);
     return;
   }
   // pre-iluminar en segundo plano el resto de fotogramas con la luz actual (sin arrastrar el manipulador)
@@ -850,7 +1076,64 @@ function relightTick(now) {
   }
 }
 
-if (new URLSearchParams(location.search).has('debug')) window.__dbg = { camera, controls, world, keys, litVer, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
+// =====================================================================
+// CAPAS: splats añadidos sobre la escena base (p. ej. un sujeto en un escenario), colocables con un gizmo propio
+// =====================================================================
+const layers = [];   // { name, group, mesh, visible }
+let selLayer = null;
+const ltc = new TransformControls(camera, renderer.domElement);
+scene.add(ltc.getHelper());
+ltc.addEventListener('dragging-changed', e => { controls.enabled = !e.value; if (!e.value) requestRelight(true); });
+ltc.addEventListener('objectChange', () => { if (ltc.mode === 'scale') { const g = ltc.object, v = g.scale; const k = (v.x + v.y + v.z) / 3; v.set(k, k, k); } requestRelight(); });
+function setLayerMode(m) { ltc.setMode(m); for (const [id, x] of [['lmove', 'translate'], ['lrot', 'rotate'], ['lscale', 'scale']]) $(id).classList.toggle('on', x === m); }
+$('lmove').onclick = () => setLayerMode('translate'); $('lrot').onclick = () => setLayerMode('rotate'); $('lscale').onclick = () => setLayerMode('scale');
+function selectLayer(L) {
+  selLayer = L; if (L && L.visible) ltc.attach(L.group); else ltc.detach();
+  ltc.getHelper().visible = !!(L && L.visible);
+  renderLayers();
+}
+function renderLayers() {
+  const box = $('layerlist'); box.innerHTML = '';
+  for (const L of layers) {
+    const d = document.createElement('div'); d.className = 'ly' + (L === selLayer ? ' sel' : '');
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = L.name; n.title = 'Select to move it';
+    n.onclick = () => selectLayer(L === selLayer ? null : L);
+    const eye = document.createElement('button'); eye.textContent = L.visible ? '👁' : '—'; eye.title = 'Show / hide';
+    eye.onclick = () => { L.visible = !L.visible; L.group.visible = L.visible; if (L === selLayer) selectLayer(L); else renderLayers(); requestRelight(true); };
+    const rs = document.createElement('button'); rs.textContent = '⟲'; rs.title = 'Reset its placement';
+    rs.onclick = () => { placeLayer(L); requestRelight(true); };
+    const del = document.createElement('button'); del.textContent = '✕'; del.title = 'Remove';
+    del.onclick = () => { if (selLayer === L) selectLayer(null); holder.remove(L.group); L.mesh.dispose?.(); layers.splice(layers.indexOf(L), 1); renderLayers(); };
+    d.append(n, eye, rs, del); box.append(d);
+  }
+  if (!layers.length) box.innerHTML = '<div class="info">No layers yet.</div>';
+}
+// coloca la capa centrada en la escena base, con los ejes del propio archivo (misma convención que la base; se ajusta con el gizmo)
+function placeLayer(L) {
+  const baseC = sceneInfo ? sceneInfo.center : new THREE.Vector3();
+  L.mesh.position.copy(L.info.center).negate();
+  L.group.position.copy(baseC);
+  L.group.quaternion.identity();
+  L.group.scale.setScalar(1);
+}
+async function addLayer(src) {
+  $('layerbox').open = true;
+  $('progress').textContent = `Adding ${src.name}…`;
+  try {
+    const buf = await src.get();
+    const pts = readXYZO(buf);
+    const mesh = new SplatMesh({ fileBytes: buf, fileName: src.name }); await mesh.initialized;
+    const info = (pts && pts.length > 50 ? analyse(pts) : analyseMesh(mesh)) || { center: new THREE.Vector3(), radius: 1, upAuto: new THREE.Vector3(0, 1, 0) };
+    const group = new THREE.Group(); group.add(mesh); holder.add(group);
+    const L = { name: src.name, group, mesh, info, visible: true };
+    layers.push(L); placeLayer(L); selectLayer(L); requestRelight(true);
+    $('progress').textContent = `Added ${src.name}: drag the gizmo to place it (Move / Rotate / Scale)`;
+  } catch (e) { console.error(e); $('progress').textContent = `Could not add ${src.name}: ${e.message}`; }
+}
+$('addlayer').onchange = e => { const f = e.target.files?.[0]; if (f) addLayer(srcFromFile(f.name, f.size, async () => f)); e.target.value = ''; };
+renderLayers();
+
+if (new URLSearchParams(location.search).has('debug')) window.__dbg = { camera, controls, world, keys, litVer, layers, ltc, get dyn() { return dyn; }, addLayer, srcFromUrl, get meshes() { return meshes; }, get cur() { return cur; }, get lightVersion() { return lightVersion; } };
 let prevT = performance.now();
 frameCamera();
 applyLens();
